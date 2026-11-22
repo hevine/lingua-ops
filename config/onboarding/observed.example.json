@@ -1,0 +1,19 @@
+{
+  "id": "CHANGE_ME_ID",
+  "name": "CHANGE_ME_服务名",
+  "kind": "asr",
+  "group": "语音服务",
+  "description": "一句话说明这个服务做什么",
+  "owner": "CHANGE_ME_负责组",
+  "tier": 2,
+  "mode": "observed",
+  "port": 8301,
+  "healthPath": "/healthz",
+  "logPath": "/var/log/lingua/CHANGE_ME_ID.log",
+  "repoUrl": "git@git.example.internal:lingua/CHANGE_ME_ID.git",
+  "branch": "main",
+  "version": "v0.1.0",
+  "dependsOn": [],
+  "tags": ["P0"],
+  "autoStart": false
+}

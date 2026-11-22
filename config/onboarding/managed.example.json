@@ -1,0 +1,22 @@
+{
+  "id": "CHANGE_ME_ID",
+  "name": "CHANGE_ME_服务名",
+  "kind": "model",
+  "group": "模型推理",
+  "description": "一句话说明这个服务做什么",
+  "owner": "CHANGE_ME_负责组",
+  "tier": 3,
+  "mode": "managed",
+  "cwd": "/Users/zhua/Projects/lingua/CHANGE_ME_ID",
+  "command": "/usr/local/bin/python3",
+  "args": ["-m", "app.server", "--port", "8203"],
+  "env": {},
+  "port": 8203,
+  "healthPath": "/healthz",
+  "repoUrl": "git@git.example.internal:lingua/CHANGE_ME_ID.git",
+  "branch": "main",
+  "version": "v0.1.0",
+  "dependsOn": [],
+  "tags": ["P0"],
+  "autoStart": true
+}

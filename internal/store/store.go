@@ -242,8 +242,11 @@ func validateService(svc domain.Service) error {
 			return apperr.Invalid("invalid_service", "托管模式必须提供启动命令")
 		}
 	case domain.ModeObserved:
-		if svc.PID == 0 && svc.LogPath == "" {
-			return apperr.Invalid("invalid_service", "只观测模式需提供 PID 或日志路径")
+		// A bare port is enough: the collector resolves the pid from the listening
+		// socket and probes health over HTTP. Requiring a pid here would reject the
+		// most common onboarding case, and a stored pid goes stale on every restart.
+		if svc.PID == 0 && svc.Port == 0 && svc.LogPath == "" {
+			return apperr.Invalid("invalid_service", "只观测模式需提供端口、PID 或日志路径之一")
 		}
 	case domain.ModeDemo:
 	default:

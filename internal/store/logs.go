@@ -149,8 +149,12 @@ func parseFileTail(path string, day time.Time, maxBytes int64) []domain.LogLine 
 }
 
 var (
-	tsPattern    = regexp.MustCompile(`^\[?(\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?|\d{2}:\d{2}:\d{2}(?:[.,]\d+)?)\]?\s*`)
-	levelPattern = regexp.MustCompile(`(?i)\b(TRACE|DEBUG|INFO|NOTICE|WARN|WARNING|ERROR|ERR|FATAL|PANIC)\b`)
+	tsPattern = regexp.MustCompile(`^\[?(\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?|\d{2}:\d{2}:\d{2}(?:[.,]\d+)?)\]?\s*`)
+	// Anchored at the start of the payload so a word inside the message ("user hit
+	// the ERROR page") is not mistaken for the level. Covers the bracketed and
+	// colon-suffixed forms emitted by Go/Java/Python loggers:
+	//   "INFO msg", "[INFO] msg", "INFO: msg", "INFO - msg", "level=INFO msg"
+	levelPattern = regexp.MustCompile(`(?i)^\s*(?:level=)?\[?\s*(TRACE|DEBUG|INFO|NOTICE|WARN(?:ING)?|ERR(?:OR)?|FATAL|PANIC)\b\s*\]?\s*(?:[:|-]\s*)?`)
 )
 
 func parseLine(raw string) domain.LogLine {
@@ -180,15 +184,18 @@ func parseLine(raw string) domain.LogLine {
 		rest = strings.TrimSpace(raw[len(loc[0]):])
 	}
 
-	if m := levelPattern.FindString(rest); m != "" {
-		lv := strings.ToUpper(m)
-		if strings.HasPrefix(lv, "WARN") {
+	if loc := levelPattern.FindStringSubmatchIndex(rest); loc != nil {
+		lv := strings.ToUpper(rest[loc[2]:loc[3]])
+		switch {
+		case strings.HasPrefix(lv, "WARN"):
 			lv = "WARN"
-		}
-		if lv == "ERR" {
+		case lv == "ERR":
 			lv = "ERROR"
 		}
 		line.Level = lv
+		// Strip the token from the message: the UI already renders a dedicated
+		// level column, so leaving it here printed "DEBUG DEBUG healthz ...".
+		rest = strings.TrimSpace(rest[loc[1]:])
 	}
 	line.Message = rest
 	return line

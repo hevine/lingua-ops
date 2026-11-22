@@ -50,6 +50,8 @@ make dev                # Vite :5173，/api 已代理到 8787
 
 ## 3. 纳管真实服务
 
+> **要逐个对接真实服务，请直接用 [`docs/ONBOARDING.md`（服务接入单）](docs/ONBOARDING.md)**：含字段字典、可复制的 JSON 模板、自检命令、验收标准与排错手册；`config/onboarding/*.example.json` 是可直接 `curl -d @` 的模板，`scripts/onboarding-probe.py` 可在没有真实服务时空跑整条链路。
+
 服务清单在 `config/registry.json`，每个条目就是一段可评审的 JSON。三种纳管方式：
 
 | mode | 适用场景 | 平台能做什么 |
@@ -86,7 +88,6 @@ make dev                # Vite :5173，/api 已代理到 8787
   "name": "流式识别引擎",
   "kind": "asr",
   "mode": "observed",
-  "pid": 45231,
   "port": 8301,
   "healthPath": "/healthz",
   "logPath": "/var/log/lingua/asr-stream.log",
@@ -94,7 +95,7 @@ make dev                # Vite :5173，/api 已代理到 8787
 }
 ```
 
-也可以直接在「服务清单 → 登记服务」里填表写入，平台会同步落盘 `registry.json`。
+`pid` 可省略：平台每轮从监听端口反查 PID，进程重启换号无需改清单；只填 `port` 也能登记（`port` / `pid` / `logPath` 三者给一个即可）。也可以直接在「服务清单 → 登记服务」里填表写入，平台会同步落盘 `registry.json`。
 
 ### 依赖关系
 

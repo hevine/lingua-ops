@@ -9,6 +9,7 @@ import (
 	"math"
 	"math/rand"
 	"net/http"
+	"os"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -24,13 +25,13 @@ import (
 )
 
 type Tick struct {
-	At         time.Time        `json:"at"`
-	Services   []domain.Runtime `json:"services"`
-	Counts     domain.Counts    `json:"counts"`
-	Resources  domain.Resources `json:"resources"`
-	ServiceCPU float64            `json:"serviceCpu"`
-	ServiceMem int64              `json:"serviceMem"`
-	Alerts     []domain.Alert     `json:"alerts"`
+	At         time.Time            `json:"at"`
+	Services   []domain.Runtime     `json:"services"`
+	Counts     domain.Counts        `json:"counts"`
+	Resources  domain.Resources     `json:"resources"`
+	ServiceCPU float64              `json:"serviceCpu"`
+	ServiceMem int64                `json:"serviceMem"`
+	Alerts     []domain.Alert       `json:"alerts"`
 	Sparks     map[string][]float64 `json:"sparks"`
 }
 
@@ -47,18 +48,22 @@ type Collector struct {
 	sys      *sysinfo.Sampler
 	interval time.Duration
 
-	mu        sync.RWMutex
-	runtimes  map[string]domain.Runtime
-	demo      map[string]*demoState
-	alerts    map[string][]domain.Alert
-	restarts  map[string]int
-	cpuHigh   map[string]int
-	memHigh   map[string]int
-	lastTick  Tick
+	mu       sync.RWMutex
+	runtimes map[string]domain.Runtime
+	demo     map[string]*demoState
+	alerts   map[string][]domain.Alert
+	restarts map[string]int
+	cpuHigh  map[string]int
+	memHigh  map[string]int
+	lastTick Tick
 
 	rndMu    sync.Mutex
 	rnd      *rand.Rand
 	memScale float64
+
+	// discovered caches the pid we resolved for an observed service, so a port
+	// lookup runs once per restart instead of once per tick.
+	discovered map[string]int
 
 	incidentSvc   string
 	incidentUntil time.Time
@@ -69,20 +74,21 @@ type Collector struct {
 
 func New(st *store.Store, hub *sse.Hub, sup *supervisor.Manager, interval time.Duration) *Collector {
 	c := &Collector{
-		st:       st,
-		hub:      hub,
-		sup:      sup,
-		sys:      &sysinfo.Sampler{},
-		interval: interval,
-		runtimes: map[string]domain.Runtime{},
-		demo:     map[string]*demoState{},
-		alerts:   map[string][]domain.Alert{},
-		restarts: map[string]int{},
-		cpuHigh:  map[string]int{},
-		memHigh:  map[string]int{},
-		rnd:      rand.New(rand.NewSource(time.Now().UnixNano())),
-		startedAt: time.Now(),
-		probe:    &http.Client{Timeout: 1500 * time.Millisecond},
+		st:         st,
+		hub:        hub,
+		sup:        sup,
+		sys:        &sysinfo.Sampler{},
+		interval:   interval,
+		runtimes:   map[string]domain.Runtime{},
+		demo:       map[string]*demoState{},
+		alerts:     map[string][]domain.Alert{},
+		restarts:   map[string]int{},
+		cpuHigh:    map[string]int{},
+		memHigh:    map[string]int{},
+		discovered: map[string]int{},
+		rnd:        rand.New(rand.NewSource(time.Now().UnixNano())),
+		startedAt:  time.Now(),
+		probe:      &http.Client{Timeout: 1500 * time.Millisecond},
 	}
 	return c
 }
@@ -254,12 +260,15 @@ func (c *Collector) tick() {
 
 	realPids := make(map[string]int)
 	for _, svc := range services {
-		if svc.Mode == domain.ModeManaged {
+		switch svc.Mode {
+		case domain.ModeManaged:
 			if pid, ok := c.sup.Running(svc.ID); ok {
 				realPids[svc.ID] = pid
 			}
-		} else if svc.Mode == domain.ModeObserved && svc.PID > 0 && supervisor.Alive(svc.PID) {
-			realPids[svc.ID] = svc.PID
+		case domain.ModeObserved:
+			if pid := c.resolveObserved(svc); pid > 0 {
+				realPids[svc.ID] = pid
+			}
 		}
 	}
 	psInfo := readPsBatch(realPids)
@@ -271,7 +280,7 @@ func (c *Collector) tick() {
 	statusByID := make(map[string]domain.Status, len(services))
 
 	for _, svc := range services {
-		rt := c.gather(svc, now, res, psInfo, scale)
+		rt := c.gather(svc, now, res, psInfo, realPids, scale)
 		newRuntimes[svc.ID] = rt
 		statusByID[svc.ID] = rt.Status
 	}
@@ -320,7 +329,7 @@ func (c *Collector) tick() {
 	c.hub.Broadcast(sse.Message{Type: "tick", Data: tick})
 }
 
-func (c *Collector) gather(svc domain.Service, now time.Time, res domain.Resources, psInfo map[int]procInfo, memScale float64) domain.Runtime {
+func (c *Collector) gather(svc domain.Service, now time.Time, res domain.Resources, psInfo map[int]procInfo, pids map[string]int, memScale float64) domain.Runtime {
 	prevSample, hadPrev := c.st.LatestSample(svc.ID)
 	var prev *domain.MetricSample
 	if hadPrev {
@@ -340,39 +349,49 @@ func (c *Collector) gather(svc domain.Service, now time.Time, res domain.Resourc
 
 	switch svc.Mode {
 	case domain.ModeManaged, domain.ModeObserved:
-		pid := 0
-		if svc.Mode == domain.ModeManaged {
-			if p, ok := c.sup.Running(svc.ID); ok {
-				pid = p
-			}
-		} else if info, ok := psInfo[svc.PID]; ok && svc.PID > 0 {
-			pid = svc.PID
-			_ = info
-		}
+		pid := pids[svc.ID]
+		rt.DataSource = "process"
+		rt.Restarts = c.restarts[svc.ID]
 		if pid == 0 {
-			rt.DataSource = "process"
-			rt.Restarts = c.restarts[svc.ID]
+			// No pid resolved. lsof/ps often cannot see a process owned by another
+			// user, or are blocked outright by a sandbox, even when the workload is
+			// serving. The HTTP probe is the tie-breaker: a healthy response means
+			// the service is up and we must not report it as "stopped" just because
+			// we cannot size it.
+			if svc.Port > 0 {
+				rt.Health = probe(rt, svc)
+				if rt.Health.State == "ok" {
+					rt.Status = domain.StatusRunning
+					rt.DataSource = "probe"
+					rt.LastError = "进程指标不可读（PID 未解析，仅端口探活）"
+					c.st.AppendSample(svc.ID, domain.MetricSample{T: now.UnixMilli(), Status: rt.Status})
+					return rt
+				}
+			}
 			rt.LastError = "进程未运行"
 			rt.MemPercent = 0
 			return rt
 		}
-		info, ok := psInfo[pid]
-		if !ok {
-			rt.Status = domain.StatusUnknown
-			rt.DataSource = "process"
-			rt.PID = pid
-			rt.LastError = "无法读取进程指标"
-			return rt
-		}
-		rt.Status = domain.StatusRunning
 		rt.PID = pid
-		rt.CPU = info.CPU
-		rt.MemBytes = info.RSS
-		rt.Threads = info.Threads
-		rt.Restarts = c.restarts[svc.ID]
-		rt.DataSource = "process"
-		if res.MemTotalBytes > 0 {
-			rt.MemPercent = round1(float64(info.RSS) / float64(res.MemTotalBytes) * 100)
+		rt.Status = domain.StatusRunning
+		if info, ok := psInfo[pid]; ok {
+			rt.CPU = info.CPU
+			rt.MemBytes = info.RSS
+			rt.Threads = info.Threads
+			if res.MemTotalBytes > 0 {
+				rt.MemPercent = round1(float64(info.RSS) / float64(res.MemTotalBytes) * 100)
+			}
+			if info.HasStart {
+				started := info.Started
+				rt.StartedAt = &started
+			}
+		} else {
+			// The pid exists but ps returned nothing for it: the process belongs to
+			// another user, or the tool is blocked by the environment. Report it as
+			// running with a caveat instead of claiming the service is down — the
+			// health probe below still tells us whether it actually serves traffic.
+			rt.Status = domain.StatusUnknown
+			rt.LastError = "进程指标不可读（ps 受限或属主不同）"
 		}
 		if started, ok := c.sup.StartedAt(svc.ID); ok && svc.Mode == domain.ModeManaged {
 			rt.StartedAt = &started
@@ -384,6 +403,11 @@ func (c *Collector) gather(svc domain.Service, now time.Time, res domain.Resourc
 			rt.Health = probe(rt, svc)
 			if rt.Health.State == "fail" && rt.Status == domain.StatusRunning {
 				rt.Status = domain.StatusDegraded
+			}
+			// A passing probe outranks an unreadable ps: the process is demonstrably
+			// serving, so show it as running even when we cannot size it.
+			if rt.Health.State == "ok" && rt.Status == domain.StatusUnknown {
+				rt.Status = domain.StatusRunning
 			}
 		}
 		c.st.AppendSample(svc.ID, domain.MetricSample{
@@ -593,10 +617,22 @@ func (c *Collector) emitTransitions(prev, next map[string]domain.Runtime) {
 		var typ, sev, msg string
 		switch rt.Status {
 		case domain.StatusCrashed:
+			// A managed service's unexpected exit is reported by supervisor.OnExit
+			// with the pid and the real error; the state machine must not add a
+			// second, less informative crash event.
+			if svc.Mode == domain.ModeManaged {
+				continue
+			}
 			typ, sev, msg = "service.crash", domain.SeverityCritical, svc.Name+" 进程异常退出"
 		case domain.StatusDegraded:
 			typ, sev, msg = "service.degraded", domain.SeverityWarning, svc.Name+" 进入降级状态："+rt.Health.Message
 		case domain.StatusStopped:
+			// core.Stop already records an explicit "已停止" event for managed and
+			// demo services. Only observed workloads have no operator action to
+			// report, so the state machine is their sole source of this event.
+			if svc.Mode != domain.ModeObserved {
+				continue
+			}
 			typ, sev, msg = "service.stopped", domain.SeverityInfo, svc.Name+" 已停止"
 		case domain.StatusRunning:
 			if ok && (old.Status == domain.StatusDegraded || old.Status == domain.StatusCrashed) {
@@ -698,9 +734,11 @@ func seedUptime(id string) int64 {
 // ---- process metrics -------------------------------------------------------
 
 type procInfo struct {
-	CPU     float64
-	RSS     int64
-	Threads int
+	CPU      float64
+	RSS      int64
+	Threads  int
+	Started  time.Time
+	HasStart bool
 }
 
 // readPsBatch samples all real pids in one ps call: forking once per tick
@@ -714,7 +752,7 @@ func readPsBatch(pids map[string]int) map[int]procInfo {
 	for _, pid := range pids {
 		ids = append(ids, strconv.Itoa(pid))
 	}
-	raw, err := execCommand("ps", "-o", "pid=,pcpu=,rss=,thcount=", "-p", strings.Join(ids, ","))
+	raw, err := execCommand("ps", "-o", "pid=,pcpu=,rss=,thcount=,etime=", "-p", strings.Join(ids, ","))
 	if err != nil {
 		return out
 	}
@@ -730,11 +768,118 @@ func readPsBatch(pids map[string]int) map[int]procInfo {
 		if err1 != nil || err2 != nil || err3 != nil || err4 != nil {
 			continue
 		}
-		out[pid] = procInfo{CPU: round1(cpu), RSS: rss * 1024, Threads: th}
+		info := procInfo{CPU: round1(cpu), RSS: rss * 1024, Threads: th}
+		// etime is the only portable way to learn when a process we do not
+		// supervise started; without it observed services would always report an
+		// uptime of zero, which is the first thing an operator looks at.
+		if len(f) >= 5 {
+			if d, ok := parseETime(f[4]); ok {
+				info.Started = time.Now().Add(-d)
+				info.HasStart = true
+			}
+		}
+		out[pid] = info
 	}
 	return out
 }
 
+// parseETime decodes ps etime: [[dd-]hh:]mm:ss.
+func parseETime(s string) (time.Duration, bool) {
+	var days int
+	if i := strings.IndexByte(s, '-'); i > 0 {
+		d, err := strconv.Atoi(s[:i])
+		if err != nil {
+			return 0, false
+		}
+		days = d
+		s = s[i+1:]
+	}
+	parts := strings.Split(s, ":")
+	if len(parts) < 2 || len(parts) > 3 {
+		return 0, false
+	}
+	n := len(parts)
+	num := func(i int) (int, bool) {
+		v, err := strconv.Atoi(parts[i])
+		return v, err == nil
+	}
+	sec, ok := num(n - 1)
+	if !ok {
+		return 0, false
+	}
+	min, ok := num(n - 2)
+	if !ok {
+		return 0, false
+	}
+	var hour int
+	if n == 3 {
+		if hour, ok = num(0); !ok {
+			return 0, false
+		}
+	}
+	return time.Duration(days)*24*time.Hour +
+		time.Duration(hour)*time.Hour +
+		time.Duration(min)*time.Minute +
+		time.Duration(sec)*time.Second, true
+}
+
+// pidOnPort asks lsof who is listening on the port. Returns 0 when lsof is not
+// available or nothing is bound.
+func pidOnPort(port int) int {
+	out, err := execCommand("lsof", "-nP", fmt.Sprintf("-iTCP:%d", port), "-sTCP:LISTEN", "-t")
+	if err != nil {
+		return 0
+	}
+	for _, f := range strings.Fields(string(out)) {
+		if pid, convErr := strconv.Atoi(f); convErr == nil && pid > 0 {
+			return pid
+		}
+	}
+	return 0
+}
+
+// resolveObserved finds the pid of a workload the console does not supervise. The
+// registry only stores a hint: a restarted process gets a new pid, so we fall back
+// to whoever is listening on the declared port. Without this every restart would
+// silently flip the service to "stopped" until someone edited the JSON by hand.
+func (c *Collector) resolveObserved(svc domain.Service) int {
+	c.mu.Lock()
+	cached := c.discovered[svc.ID]
+	c.mu.Unlock()
+	if cached > 0 && supervisor.Alive(cached) {
+		return cached
+	}
+	if svc.PID > 0 && supervisor.Alive(svc.PID) {
+		c.mu.Lock()
+		c.discovered[svc.ID] = svc.PID
+		c.mu.Unlock()
+		return svc.PID
+	}
+	if svc.Port <= 0 {
+		return 0
+	}
+	pid := pidOnPort(svc.Port)
+	if pid > 0 {
+		c.mu.Lock()
+		c.discovered[svc.ID] = pid
+		c.mu.Unlock()
+	}
+	return pid
+}
+
+// execCommand runs a host tool. Long-lived service processes are often launched
+// with a minimal PATH (launchd, systemd, docker) that omits /usr/sbin — where
+// macOS puts lsof — so fall back to the well-known absolute locations before
+// concluding the tool is unavailable. A missing lsof would otherwise make every
+// observed service look "stopped" on a machine where the port is actually live.
 func execCommand(name string, args ...string) ([]byte, error) {
+	if _, err := exec.LookPath(name); err != nil {
+		for _, prefix := range []string{"/usr/sbin/", "/usr/bin/", "/sbin/", "/bin/"} {
+			if _, statErr := os.Stat(prefix + name); statErr == nil {
+				name = prefix + name
+				break
+			}
+		}
+	}
 	return exec.Command(name, args...).Output()
 }

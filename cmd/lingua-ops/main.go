@@ -63,10 +63,12 @@ func run() error {
 				"serviceId": svcID, "line": line, "at": time.Now(),
 			}})
 		},
-		OnExit: func(svc domain.Service, pid int, err error) {
-			deliberate := false
-			if err != nil && errors.Is(err, os.ErrProcessDone) {
-				deliberate = true
+		OnExit: func(svc domain.Service, pid int, err error, deliberate bool) {
+			if deliberate {
+				// We sent the signal ourselves. core.Stop already recorded an
+				// "已停止" event, and a deliberate SIGTERM is neither a crash nor
+				// a restart-loop restart, so do not report or count it.
+				return
 			}
 			if col != nil {
 				col.NoteExit(svc.ID, err == nil)
@@ -79,7 +81,6 @@ func run() error {
 			} else {
 				msg = fmt.Sprintf("%s 进程异常退出 pid=%d: %v", svc.Name, pid, err)
 			}
-			_ = deliberate
 			evt := domain.Event{
 				ID: fmt.Sprintf("evt-%d-%s", time.Now().UnixNano(), svc.ID), ServiceID: svc.ID,
 				ServiceName: svc.Name, Type: "service.exit", Severity: sev, Message: msg, At: time.Now(),

@@ -52,7 +52,7 @@ func TestIncidentMemoryStaysBounded(t *testing.T) {
 	scale := c.demoMemScale(res)
 	start := time.Now()
 	for i := 0; i < 40; i++ {
-		rt := c.gather(svc, start.Add(time.Duration(i)*5*time.Second), res, map[int]procInfo{}, scale)
+		rt := c.gather(svc, start.Add(time.Duration(i)*5*time.Second), res, map[int]procInfo{}, map[string]int{}, scale)
 		if rt.Status != domain.StatusDegraded {
 			t.Fatalf("tick %d: incident should degrade the service, got %s", i, rt.Status)
 		}
@@ -77,10 +77,34 @@ func TestMemoryKeepsVaryingAcrossTicks(t *testing.T) {
 	seen := map[int64]struct{}{}
 	start := time.Now()
 	for i := 0; i < 20; i++ {
-		rt := c.gather(svc, start.Add(time.Duration(i)*5*time.Second), res, map[int]procInfo{}, scale)
+		rt := c.gather(svc, start.Add(time.Duration(i)*5*time.Second), res, map[int]procInfo{}, map[string]int{}, scale)
 		seen[rt.MemBytes] = struct{}{}
 	}
 	if len(seen) < 5 {
 		t.Fatalf("memory took only %d distinct values over 20 ticks; the series is stuck", len(seen))
+	}
+}
+
+// TestParseETime covers the three shapes ps etime can take. Observed services get
+// their uptime from this parse and nothing else, so a silent failure here means
+// every real service reports "运行时长 0".
+func TestParseETime(t *testing.T) {
+	cases := []struct {
+		in   string
+		want time.Duration
+	}{
+		{"07:31", 7*time.Minute + 31*time.Second},
+		{"01:07:31", time.Hour + 7*time.Minute + 31*time.Second},
+		{"3-01:07:31", 3*24*time.Hour + time.Hour + 7*time.Minute + 31*time.Second},
+		{"100:00", 100 * time.Minute},
+	}
+	for _, c := range cases {
+		got, ok := parseETime(c.in)
+		if !ok || got != c.want {
+			t.Fatalf("parseETime(%q) = %v,%v want %v", c.in, got, ok, c.want)
+		}
+	}
+	if _, ok := parseETime("garbage"); ok {
+		t.Fatal("parseETime should reject non-duration input")
 	}
 }

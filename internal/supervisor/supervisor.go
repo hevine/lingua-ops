@@ -20,8 +20,11 @@ import (
 )
 
 type Sink struct {
-	OnLog   func(svcID, line string)
-	OnExit  func(svc domain.Service, pid int, err error)
+	OnLog func(svcID, line string)
+	// OnExit receives deliberate=true when the platform itself terminated the
+	// process (Stop / Shutdown). A SIGTERM we sent is not a crash and must not
+	// raise a critical alert — the caller already records a "stopped" event.
+	OnExit func(svc domain.Service, pid int, err error, deliberate bool)
 }
 
 type process struct {
@@ -133,7 +136,7 @@ func (m *Manager) wait(p *process) {
 
 	m.store.AppendLog(p.svc.ID, fmt.Sprintf("INFO  [supervisor] process exited pid=%d stopping=%v err=%v", p.pid, stopping, err))
 	if m.sink.OnExit != nil {
-		m.sink.OnExit(p.svc, p.pid, err)
+		m.sink.OnExit(p.svc, p.pid, err, stopping)
 	}
 }
 
