@@ -1,0 +1,89 @@
+import { useLive } from '../hooks/useLive'
+import type { ServiceView } from '../api/types'
+import { bytes, KIND_COLOR, shortUptime } from '../lib/format'
+import { KindChip, ModeBadge, StatusText } from './Status'
+import { Sparkline } from './Charts'
+import { Icon } from './Icons'
+
+export function ServiceTable({
+  items, onOpen, dense = false,
+}: {
+  items: ServiceView[]
+  onOpen: (id: string) => void
+  dense?: boolean
+}) {
+  const { cpuHistory, memHistory } = useLive()
+
+  if (items.length === 0) {
+    return <div className="empty">没有符合条件的服务</div>
+  }
+
+  return (
+    <div>
+      <div className="svc-head">
+        <span>服务</span>
+        <span>类型</span>
+        <span>状态</span>
+        <span>运行时长</span>
+        <span>CPU 占用</span>
+        <span>内存</span>
+        <span />
+      </div>
+      {items.map((s) => {
+        const rt = s.runtime
+        const memPct = Math.min(100, rt.memPercent)
+        const barClass = memPct > 85 ? 'crit' : memPct > 65 ? 'warn' : ''
+        return (
+          <div
+            key={s.id}
+            className="svc-row"
+            onClick={() => onOpen(s.id)}
+            role="button"
+            tabIndex={0}
+            onKeyDown={(e) => { if (e.key === 'Enter') onOpen(s.id) }}
+          >
+            <div className="svc-name">
+              <i style={{
+                width: 3, height: 26, borderRadius: 3, flex: 'none',
+                background: KIND_COLOR[s.kind] ?? 'var(--ink-4)', opacity: 0.85,
+              }} />
+              <div className="col" style={{ minWidth: 0 }}>
+                <div className="row" style={{ gap: 6 }}>
+                  <strong className="truncate">{s.name}</strong>
+                  <ModeBadge mode={s.mode} />
+                </div>
+                <span className="svc-id truncate">
+                  {s.id}{s.port ? `:${s.port}` : ''} · {s.version}
+                </span>
+              </div>
+            </div>
+
+            <div><KindChip kind={s.kind} /></div>
+
+            <div><StatusText status={rt.status} /></div>
+
+            <div className="svc-cell">{shortUptime(rt.uptimeSec)}</div>
+
+            <div className="row" style={{ gap: 8 }}>
+              <span className="svc-cell" style={{ width: 44, color: rt.cpu > 80 ? 'var(--crit)' : undefined }}>
+                {rt.cpu.toFixed(1)}%
+              </span>
+              {!dense && <Sparkline data={cpuHistory[s.id] ?? []} width={72} height={22} color={KIND_COLOR[s.kind]} />}
+            </div>
+
+            <div className="col" style={{ gap: 4 }}>
+              <span className="svc-cell" style={{ fontSize: 11.5 }}>{bytes(rt.memBytes)}</span>
+              <div className={`bar ${barClass}`} style={{ width: '100%' }}>
+                <i style={{ width: `${memPct}%` }} />
+              </div>
+            </div>
+
+            <div className="row" style={{ justifyContent: 'flex-end', gap: 2 }}>
+              <Icon name="chevron" size={14} style={{ color: 'var(--ink-4)' }} />
+            </div>
+          </div>
+        )
+      })}
+    </div>
+  )
+}

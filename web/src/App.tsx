@@ -1,0 +1,137 @@
+import React from 'react'
+import { NavLink, Route, Routes, useLocation } from 'react-router-dom'
+import { useLive } from './hooks/useLive'
+import { Icon } from './components/Icons'
+import { Toasts } from './components/Overlay'
+import Overview from './pages/Overview'
+import Services from './pages/Services'
+import TopologyPage from './pages/TopologyPage'
+import Logs from './pages/Logs'
+import Releases from './pages/Releases'
+import Events from './pages/Events'
+import Settings from './pages/Settings'
+
+const NAV = [
+  { to: '/', label: '总览', icon: 'overview', end: true },
+  { to: '/services', label: '服务清单', icon: 'server' },
+  { to: '/topology', label: '依赖拓扑', icon: 'topology' },
+  { to: '/logs', label: '日志中心', icon: 'logs' },
+  { to: '/releases', label: '发布流水', icon: 'releases' },
+  { to: '/events', label: '事件与告警', icon: 'events' },
+  { to: '/settings', label: '平台设置', icon: 'settings' },
+]
+
+const TITLES: Record<string, { title: string; sub: string }> = {
+  '/': { title: '服务总览', sub: '外语学习宝典 · 全链路运行态势' },
+  '/services': { title: '服务清单', sub: '后台业务、模型推理与语音识别服务统一纳管' },
+  '/topology': { title: '依赖拓扑', sub: '调用关系、故障影响面与启动顺序推导' },
+  '/logs': { title: '日志中心', sub: '按服务与日期检索，支持级别与关键字过滤' },
+  '/releases': { title: '发布流水', sub: '从构建到健康校验的完整交付轨迹' },
+  '/events': { title: '事件与告警', sub: '审计事件、异常规则与恢复记录' },
+  '/settings': { title: '平台设置', sub: '数据目录、采集频率与访问控制' },
+}
+
+export default function App() {
+  const { services, overview, connected, refresh } = useLive()
+  const location = useLocation()
+  const meta = TITLES[location.pathname] ?? TITLES['/']
+  const alertCount = overview?.alerts.length ?? 0
+  const running = overview?.counts.running ?? 0
+
+  const [theme, setTheme] = React.useState<string>(() => localStorage.getItem('lingua.theme') ?? 'light')
+  React.useEffect(() => {
+    document.documentElement.dataset.theme = theme
+    localStorage.setItem('lingua.theme', theme)
+  }, [theme])
+
+  return (
+    <>
+      <div className="aurora" aria-hidden>
+        <div className="blob b1" /><div className="blob b2" /><div className="blob b3" /><div className="blob b4" />
+      </div>
+      <div className="grain" aria-hidden />
+
+      <div className="shell">
+        <aside className="sidebar glass">
+          <div className="brand">
+            <div className="brand-mark">L</div>
+            <div className="col">
+              <span className="brand-name">LinguaOps</span>
+              <span className="brand-sub">外语学习宝典 · 服务治理台</span>
+            </div>
+          </div>
+
+          <nav className="nav">
+            {NAV.map((item) => (
+              <NavLink
+                key={item.to}
+                to={item.to}
+                end={item.end}
+                className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
+              >
+                <Icon name={item.icon} />
+                <span>{item.label}</span>
+                {item.to === '/services' && services.length > 0 && <span className="nav-count">{services.length}</span>}
+                {item.to === '/events' && alertCount > 0 && <span className="nav-count" style={{ color: 'var(--crit)' }}>{alertCount}</span>}
+              </NavLink>
+            ))}
+          </nav>
+
+          <div className="sidebar-foot">
+            <div className="divider" />
+            <div className="sidebar-status">
+              <span className={`dot ${connected ? 'running' : 'crashed'}`} />
+              {connected ? `实时通道已连接 · ${running} 个服务在线` : '实时通道断开，正在重连'}
+            </div>
+            <div className="sidebar-status">
+              <span className="faint mono" style={{ fontSize: 10 }}>{overview?.host}</span>
+            </div>
+          </div>
+        </aside>
+
+        <main className="main">
+          <header className="topbar">
+            <div className="topbar-title">
+              <h1>{meta.title}</h1>
+              <p>{meta.sub}</p>
+            </div>
+            <div className="topbar-actions">
+              <span className={`live-pill ${connected ? '' : 'offline'}`}>
+                <span className="live-dot" />
+                {connected ? '实时' : '已断开'}
+              </span>
+              <button className="btn icon" onClick={() => { void refresh() }} title="刷新">
+                <Icon name="refresh" size={15} />
+              </button>
+              <button className="btn icon" onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')} title="切换外观">
+                <Icon name={theme === 'light' ? 'moon' : 'sun'} size={15} />
+              </button>
+              <div
+                title="架构师"
+                style={{
+                  width: 32, height: 32, borderRadius: 11, marginLeft: 2,
+                  background: 'linear-gradient(150deg,#0a84ff,#5e5ce6)',
+                  display: 'grid', placeItems: 'center', color: '#fff', fontSize: 12, fontWeight: 700,
+                  boxShadow: '0 8px 18px -10px rgba(10,132,255,.8)',
+                }}
+              >
+                Z
+              </div>
+            </div>
+          </header>
+
+          <Routes>
+            <Route path="/" element={<Overview />} />
+            <Route path="/services" element={<Services />} />
+            <Route path="/topology" element={<TopologyPage />} />
+            <Route path="/logs" element={<Logs />} />
+            <Route path="/releases" element={<Releases />} />
+            <Route path="/events" element={<Events />} />
+            <Route path="/settings" element={<Settings />} />
+          </Routes>
+        </main>
+      </div>
+      <Toasts />
+    </>
+  )
+}
