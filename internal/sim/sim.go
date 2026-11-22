@@ -27,22 +27,66 @@ type Profile struct {
 	MemLimitMB  float64
 }
 
-// ProfileFor derives a stable profile from the service identity.
-func ProfileFor(s domain.Service) Profile {
+// serviceScale derives a stable per-instance multiplier from the service id, so
+// two services of the same kind do not report byte-identical footprints. Real
+// fleets differ by build size, cache warmth and replica count; without this every
+// backend would land on the same number and the console would look fabricated.
+func serviceScale(id string) float64 {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(id))
+	return 0.74 + float64(h.Sum32()%1000)/1000*0.62 // 0.74 – 1.36
+}
+
+// ProfileForScaled derives the workload fingerprint in the units the fleet will
+// actually report. memScale lets a small host run the same blueprint without the
+// demo fleet claiming more RAM than the machine has; because it is baked into the
+// profile (base, variance and limit alike) every derived number stays coherent.
+func ProfileForScaled(s domain.Service, memScale float64) Profile {
+	p := profileClass(s)
+	// Provision each instance with its own headroom. A single class-wide limit makes
+	// every replica sit at the same fraction of quota, so the memory rule either
+	// fires for the whole fleet or for none of it — neither is a useful signal.
+	if p.BaseMemMB > 0 {
+		q := 1.28 + float64(hashOf(s.ID+"|quota")%1000)/1000*0.5 // limit = 1.28–1.78x footprint
+		p.MemLimitMB = p.BaseMemMB * q
+	}
+	if memScale > 0 && memScale != 1 {
+		p.BaseMemMB *= memScale
+		p.MemVarMB *= memScale
+		p.MemLimitMB *= memScale
+	}
+	return p
+}
+
+// ProfileFor derives a stable profile from the service identity at full scale.
+func ProfileFor(s domain.Service) Profile { return ProfileForScaled(s, 1) }
+
+func profileClass(s domain.Service) Profile {
+	var p Profile
 	switch s.Kind {
 	case domain.KindModel:
-		return Profile{BaseCPU: 34, CPUVar: 16, BaseMemMB: 6000, MemVarMB: 380, Threads: 64, LatencyMs: 320, ErrRatePct: 0.6, MemLimitMB: 12288}
+		p = Profile{BaseCPU: 34, CPUVar: 16, BaseMemMB: 6000, MemVarMB: 380, Threads: 64, LatencyMs: 320, ErrRatePct: 0.6, MemLimitMB: 12288}
 	case domain.KindASR:
-		return Profile{BaseCPU: 22, CPUVar: 12, BaseMemMB: 3200, MemVarMB: 240, Threads: 32, LatencyMs: 140, ErrRatePct: 0.9, MemLimitMB: 8192}
+		p = Profile{BaseCPU: 22, CPUVar: 12, BaseMemMB: 3200, MemVarMB: 240, Threads: 32, LatencyMs: 140, ErrRatePct: 0.9, MemLimitMB: 8192}
 	case domain.KindEdge:
-		return Profile{BaseCPU: 3.2, CPUVar: 2.4, BaseMemMB: 620, MemVarMB: 40, Threads: 12, LatencyMs: 6, ErrRatePct: 0.1, MemLimitMB: 1024}
+		p = Profile{BaseCPU: 3.2, CPUVar: 2.4, BaseMemMB: 620, MemVarMB: 40, Threads: 12, LatencyMs: 6, ErrRatePct: 0.1, MemLimitMB: 1024}
 	case domain.KindStorage:
-		return Profile{BaseCPU: 6.5, CPUVar: 4, BaseMemMB: 2400, MemVarMB: 160, Threads: 24, LatencyMs: 2, ErrRatePct: 0.05, MemLimitMB: 4096}
+		p = Profile{BaseCPU: 6.5, CPUVar: 4, BaseMemMB: 2400, MemVarMB: 160, Threads: 24, LatencyMs: 2, ErrRatePct: 0.05, MemLimitMB: 4096}
 	case domain.KindWorker:
-		return Profile{BaseCPU: 2.4, CPUVar: 3, BaseMemMB: 700, MemVarMB: 60, Threads: 8, LatencyMs: 12, ErrRatePct: 0.3, MemLimitMB: 1024}
+		p = Profile{BaseCPU: 2.4, CPUVar: 3, BaseMemMB: 700, MemVarMB: 60, Threads: 8, LatencyMs: 12, ErrRatePct: 0.3, MemLimitMB: 1024}
 	default:
-		return Profile{BaseCPU: 7.5, CPUVar: 6, BaseMemMB: 1200, MemVarMB: 90, Threads: 16, LatencyMs: 42, ErrRatePct: 0.3, MemLimitMB: 2048}
+		p = Profile{BaseCPU: 7.5, CPUVar: 6, BaseMemMB: 1200, MemVarMB: 90, Threads: 16, LatencyMs: 42, ErrRatePct: 0.3, MemLimitMB: 2048}
 	}
+
+	// Spread the footprint per instance while keeping the class ordering intact.
+	k := serviceScale(s.ID)
+	p.BaseMemMB *= k
+	p.BaseCPU *= 0.72 + k*0.24
+	p.Threads = int(float64(p.Threads) * (0.8 + k*0.22))
+	if p.Threads < 2 {
+		p.Threads = 2
+	}
+	return p
 }
 
 // Diurnal scales load with the study-app daily curve: quiet at dawn, busy in the
@@ -55,9 +99,11 @@ func Diurnal(t time.Time) float64 {
 }
 
 // NextSample walks the previous sample with bounded noise, so charts look like a
-// real time series instead of white noise.
-func NextSample(s domain.Service, prev *domain.MetricSample, now time.Time, r *rand.Rand) domain.MetricSample {
-	p := ProfileFor(s)
+// real time series instead of white noise. prev must be in the same units as the
+// profile (i.e. the value this function returned last time) — mixing scaled and
+// unscaled history makes the autoregressive term collapse onto the floor.
+func NextSample(s domain.Service, prev *domain.MetricSample, now time.Time, r *rand.Rand, memScale float64) domain.MetricSample {
+	p := ProfileForScaled(s, memScale)
 	load := Diurnal(now)
 
 	cpu := p.BaseCPU*load + r.NormFloat64()*p.CPUVar*0.5
@@ -90,13 +136,26 @@ func NextSample(s domain.Service, prev *domain.MetricSample, now time.Time, r *r
 }
 
 // Health simulates a probe result: mostly ok, occasionally slow.
-func Health(s domain.Service, now time.Time, r *rand.Rand) domain.Health {
+// Health reports a probe result. A failed probe is always the consequence of an
+// ongoing incident (failing=true). A service whose CPU, memory and dependencies
+// are fine does not randomly time out every few minutes — modelling that made
+// every one of the nineteen services flap to degraded and back around the clock,
+// which turns the event stream into noise and trains operators to ignore it.
+func Health(s domain.Service, now time.Time, r *rand.Rand, failing bool) domain.Health {
 	p := ProfileFor(s)
-	lat := int(float64(p.LatencyMs)*0.25) + r.Intn(8) + 1
-	if r.Float64() < p.ErrRatePct/100*2 {
+	if failing {
 		return domain.Health{State: "fail", Message: "健康检查超时（1.5s）", LatencyMs: 1500, CheckedAt: now}
 	}
+	lat := int(float64(p.LatencyMs)*0.25) + r.Intn(8) + 1
 	return domain.Health{State: "ok", Message: "探针通过", LatencyMs: lat, CheckedAt: now}
+}
+
+// hashOf is a stable small integer for a key, used to give each instance its own
+// quota and footprint without storing anything.
+func hashOf(key string) uint32 {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(key))
+	return h.Sum32()
 }
 
 func clamp(v, lo, hi float64) float64 {
@@ -111,8 +170,7 @@ func clamp(v, lo, hi float64) float64 {
 
 func round1(v float64) float64 { return math.Round(v*10) / 10 }
 
-func seedOf(parts ...string) int64 {
-	h := fnv.New64a()
+func seedOf(parts ...string) int64 {	h := fnv.New64a()
 	for _, p := range parts {
 		_, _ = h.Write([]byte(p))
 	}

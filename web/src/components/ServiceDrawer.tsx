@@ -139,10 +139,10 @@ export function ServiceDrawer({ serviceId, onClose }: { serviceId: string | null
             <MiniStat label="重启" value={String(rt?.restarts ?? 0)} sub={rt?.dataSource === 'sim' ? '演示数据' : '实测'} />
           </div>
 
-          {(detail?.alerts.length ?? 0) > 0 && (
+          {(detail?.alerts?.length ?? 0) > 0 && (
             <div>
               <div className="label" style={{ marginBottom: 8 }}>当前告警</div>
-              {detail!.alerts.map((a) => (
+              {detail!.alerts?.map((a) => (
                 <div className={`alert-item ${a.severity}`} key={a.id}>
                   <span className="sev" />
                   <div>
@@ -171,9 +171,9 @@ export function ServiceDrawer({ serviceId, onClose }: { serviceId: string | null
 
           <div>
             <div className="label" style={{ marginBottom: 8 }}>最近事件</div>
-            {(detail?.events.length ?? 0) === 0 ? <div className="empty" style={{ padding: 16 }}>暂无事件</div> : (
+            {(detail?.events?.length ?? 0) === 0 ? <div className="empty" style={{ padding: 16 }}>暂无事件</div> : (
               <div className="feed">
-                {detail!.events.slice(0, 6).map((e) => (
+                {detail!.events?.slice(0, 6).map((e) => (
                   <div className="feed-item" key={e.id}>
                     <span className={`dot ${e.severity === 'critical' ? 'crashed' : e.severity === 'warning' ? 'degraded' : 'running'}`} style={{ marginTop: 5 }} />
                     <div>
@@ -218,7 +218,7 @@ export function ServiceDrawer({ serviceId, onClose }: { serviceId: string | null
         <div className="col" style={{ gap: 12 }}>
           <div className="row">
             <SourceBadge source={detail?.logSource ?? 'synthetic'} />
-            <span className="tiny faint">最近 {detail?.logsPreview.length ?? 0} 行 · {dateTime(new Date())}</span>
+            <span className="tiny faint">最近 {detail?.logsPreview?.length ?? 0} 行 · {dateTime(new Date())}</span>
             <div className="spacer" />
             <button className="btn sm" onClick={() => { void load() }}><Icon name="refresh" size={12} />刷新</button>
           </div>
@@ -230,9 +230,9 @@ export function ServiceDrawer({ serviceId, onClose }: { serviceId: string | null
         <div className="col" style={{ gap: 18 }}>
           <div>
             <div className="label" style={{ marginBottom: 8 }}>上游依赖（本服务调用）</div>
-            {svc.dependsOn.length === 0 ? <div className="empty" style={{ padding: 14 }}>无上游依赖，属于基础组件</div> : (
+            {(svc.dependsOn ?? []).length === 0 ? <div className="empty" style={{ padding: 14 }}>无上游依赖，属于基础组件</div> : (
               <div className="col" style={{ gap: 6 }}>
-                {svc.dependsOn.map((id) => {
+                {(svc.dependsOn ?? []).map((id) => {
                   const dep = services.find((s) => s.id === id)
                   return (
                     <div className="row" key={id} style={{ padding: '8px 12px', borderRadius: 12, background: 'var(--glass-lo)', border: '1px solid var(--line)' }}>
@@ -249,9 +249,9 @@ export function ServiceDrawer({ serviceId, onClose }: { serviceId: string | null
           </div>
           <div>
             <div className="label" style={{ marginBottom: 8 }}>下游调用方（依赖本服务）</div>
-            {svc.dependents.length === 0 ? <div className="empty" style={{ padding: 14 }}>没有服务依赖它</div> : (
+            {(svc.dependents ?? []).length === 0 ? <div className="empty" style={{ padding: 14 }}>没有服务依赖它</div> : (
               <div className="col" style={{ gap: 6 }}>
-                {svc.dependents.map((id) => {
+                {(svc.dependents ?? []).map((id) => {
                   const dep = services.find((s) => s.id === id)
                   return (
                     <div className="row" key={id} style={{ padding: '8px 12px', borderRadius: 12, background: 'var(--glass-lo)', border: '1px solid var(--line)' }}>
@@ -269,9 +269,9 @@ export function ServiceDrawer({ serviceId, onClose }: { serviceId: string | null
             <div>
               <div style={{ fontWeight: 600, fontSize: 12.5 }}>故障影响面</div>
               <div className="tiny muted" style={{ marginTop: 2 }}>
-                {svc.dependents.length === 0
+                {(svc.dependents ?? []).length === 0
                   ? '该服务不可用时不会阻塞其他服务。'
-                  : `该服务不可用将直接影响 ${svc.dependents.length} 个下游服务：${svc.dependents.join('、')}。`}
+                  : `该服务不可用将直接影响 ${(svc.dependents ?? []).length} 个下游服务：${(svc.dependents ?? []).join('、')}。`}
               </div>
             </div>
           </div>
@@ -299,7 +299,7 @@ function MiniStat({ label, value, sub }: { label: string; value: string; sub?: s
   return (
     <div className="glass" style={{ padding: '10px 12px', borderRadius: 14, background: 'var(--glass-lo)' }}>
       <div className="tiny muted">{label}</div>
-      <div style={{ fontSize: 15, fontWeight: 640, marginTop: 3, letterSpacing: '-0.02em' }}>{value}</div>
+      <div style={{ fontSize: 15, fontWeight: 640, marginTop: 3, letterSpacing: '-0.02em', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{value}</div>
       {sub && <div className="tiny faint" style={{ marginTop: 1 }}>{sub}</div>}
     </div>
   )

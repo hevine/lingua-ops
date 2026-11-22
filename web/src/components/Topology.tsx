@@ -2,10 +2,10 @@ import { useMemo, useState } from 'react'
 import type { Graph, GraphNode } from '../api/types'
 import { KIND_COLOR, KIND_LABEL, STATUS_LABEL } from '../lib/format'
 
-const NODE_W = 176
-const NODE_H = 56
-const GAP_X = 22
-const ROW_GAP = 66
+const NODE_W = 162
+const NODE_H = 54
+const GAP_X = 18
+const ROW_GAP = 56
 const PAD = 28
 
 interface Placed extends GraphNode {
@@ -83,7 +83,8 @@ export function Topology({
       <svg
         className={`topo-svg ${active ? 'focused' : ''}`}
         viewBox={`0 0 ${width} ${canvasHeight}`}
-        style={{ maxHeight: height }}
+        preserveAspectRatio="xMidYMid meet"
+        style={height ? { maxHeight: height } : undefined}
         onMouseLeave={() => { setHover(null); setTip(null) }}
       >
         <defs>

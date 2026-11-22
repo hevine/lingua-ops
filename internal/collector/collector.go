@@ -6,6 +6,7 @@ package collector
 import (
 	"context"
 	"fmt"
+	"math"
 	"math/rand"
 	"net/http"
 	"os/exec"
@@ -59,6 +60,9 @@ type Collector struct {
 	rnd      *rand.Rand
 	memScale float64
 
+	incidentSvc   string
+	incidentUntil time.Time
+
 	startedAt time.Time
 	probe     *http.Client
 }
@@ -88,6 +92,7 @@ func (c *Collector) Run(ctx context.Context) {
 	// and must never delay the telemetry loop.
 	go c.sys.Run(ctx, c.interval)
 
+	c.backfill()
 	ticker := time.NewTicker(c.interval)
 	defer ticker.Stop()
 	c.tick()
@@ -102,6 +107,75 @@ func (c *Collector) Run(ctx context.Context) {
 }
 
 func (c *Collector) StartedAt() time.Time { return c.startedAt }
+
+// resources snapshots the host in domain shape; the sampler refreshes in the
+// background so this never blocks the control loop.
+func (c *Collector) resources() domain.Resources {
+	snap := c.sys.Collect()
+	return domain.Resources{
+		CPUPercent:      snap.CPUPercent,
+		Load1:           snap.Load1,
+		MemUsedBytes:    snap.MemUsedBytes,
+		MemTotalBytes:   snap.MemTotalBytes,
+		DiskUsedPercent: snap.DiskUsedPercent,
+		CPUCores:        snap.CPUCores,
+	}
+}
+
+// demoMemScale keeps the synthetic fleet inside the host's physical memory. It is
+// cached after the first computation and shared by backfill and the live loop —
+// if backfill skipped it, the history would be written in unscaled units and the
+// memory chart would show a thirty-fold cliff at process start.
+func (c *Collector) demoMemScale(res domain.Resources) float64 {
+	if c.memScale != 0 {
+		return c.memScale
+	}
+	var baseline int64
+	for _, svc := range c.st.ListServices() {
+		if svc.Mode == domain.ModeDemo {
+			baseline += int64(sim.ProfileFor(svc).BaseMemMB * (1 << 20))
+		}
+	}
+	if baseline > 0 && res.MemTotalBytes > 0 {
+		// Keep the synthetic fleet at a believable fraction of physical memory. A
+		// laptop runs the console, the browser and the demo together, so 55% of RAM
+		// made the host read as nearly full and drowned the real signal.
+		c.memScale = clampF(float64(res.MemTotalBytes)*0.32/float64(baseline), 0.04, 1.6)
+	} else {
+		c.memScale = 1
+	}
+	return c.memScale
+}
+
+// backfill primes the ring buffer with one hour of synthetic history for demo
+// services that have no samples yet, so the first page load already shows real
+// shaped curves instead of an empty chart.
+func (c *Collector) backfill() {
+	if !c.st.Config().AllowSynthetic {
+		return
+	}
+	now := time.Now()
+	scale := c.demoMemScale(c.resources())
+	step := 60 * time.Second
+	for _, svc := range c.st.ListServices() {
+		if svc.Mode != domain.ModeDemo {
+			continue
+		}
+		if existing := c.st.Samples(svc.ID, now.Add(-50*time.Minute)); len(existing) >= 10 {
+			continue
+		}
+		r := rand.New(rand.NewSource(seedUptime(svc.ID) + 7))
+		var prev *domain.MetricSample
+		for i := 60; i >= 1; i-- {
+			ts := now.Add(-time.Duration(i) * step)
+			sample := sim.NextSample(svc, prev, ts, r, scale)
+			sample.Status = domain.StatusRunning
+			c.st.AppendSample(svc.ID, sample)
+			cp := sample
+			prev = &cp
+		}
+	}
+}
 
 // Snapshot returns the most recent tick without touching any process.
 func (c *Collector) Snapshot() Tick {
@@ -176,15 +250,7 @@ func (c *Collector) NoteExit(svcID string, deliberate bool) {
 func (c *Collector) tick() {
 	services := c.st.ListServices()
 	now := time.Now()
-	snap := c.sys.Collect()
-	res := domain.Resources{
-		CPUPercent:      snap.CPUPercent,
-		Load1:           snap.Load1,
-		MemUsedBytes:    snap.MemUsedBytes,
-		MemTotalBytes:   snap.MemTotalBytes,
-		DiskUsedPercent: snap.DiskUsedPercent,
-		CPUCores:        snap.CPUCores,
-	}
+	res := c.resources()
 
 	realPids := make(map[string]int)
 	for _, svc := range services {
@@ -198,26 +264,14 @@ func (c *Collector) tick() {
 	}
 	psInfo := readPsBatch(realPids)
 
-	if c.memScale == 0 {
-		var baseline int64
-		for _, svc := range services {
-			if svc.Mode == domain.ModeDemo {
-				baseline += int64(sim.ProfileFor(svc).BaseMemMB * (1 << 20))
-			}
-		}
-		if baseline > 0 && res.MemTotalBytes > 0 {
-			c.memScale = clampF(float64(res.MemTotalBytes)*0.55/float64(baseline), 0.06, 1.6)
-		} else {
-			c.memScale = 1
-		}
-	}
+	scale := c.demoMemScale(res)
 
 	newRuntimes := make(map[string]domain.Runtime, len(services))
 	newAlerts := make(map[string][]domain.Alert, len(services))
 	statusByID := make(map[string]domain.Status, len(services))
 
 	for _, svc := range services {
-		rt := c.gather(svc, now, res, psInfo)
+		rt := c.gather(svc, now, res, psInfo, scale)
 		newRuntimes[svc.ID] = rt
 		statusByID[svc.ID] = rt.Status
 	}
@@ -266,7 +320,7 @@ func (c *Collector) tick() {
 	c.hub.Broadcast(sse.Message{Type: "tick", Data: tick})
 }
 
-func (c *Collector) gather(svc domain.Service, now time.Time, res domain.Resources, psInfo map[int]procInfo) domain.Runtime {
+func (c *Collector) gather(svc domain.Service, now time.Time, res domain.Resources, psInfo map[int]procInfo, memScale float64) domain.Runtime {
 	prevSample, hadPrev := c.st.LatestSample(svc.ID)
 	var prev *domain.MetricSample
 	if hadPrev {
@@ -371,26 +425,43 @@ func (c *Collector) gather(svc domain.Service, now time.Time, res domain.Resourc
 			rt.UptimeSec = int64(now.Sub(*state.startedAt).Seconds())
 		}
 
-		sample := sim.NextSample(svc, prev, now, r)
+		sample := sim.NextSample(svc, prev, now, r, memScale)
 		// Occasional incident so the anomaly pipeline is demonstrable.
-		if state.degradedUntil.IsZero() && r.Float64() < 0.0035 {
-			state.degradedUntil = now.Add(time.Duration(60+r.Intn(120)) * time.Second)
+		// At most one service is degraded at a time, for minutes rather than
+		// seconds: a console that flaps between degraded and recovered every
+		// half minute is noise, not signal.
+		c.mu.Lock()
+		if c.incidentSvc != "" && now.After(c.incidentUntil) {
+			c.incidentSvc = ""
 		}
-		incident := now.Before(state.degradedUntil)
+		if c.incidentSvc == "" && r.Float64() < 0.0004 {
+			c.incidentSvc = svc.ID
+			c.incidentUntil = now.Add(time.Duration(150+r.Intn(180)) * time.Second)
+			state.degradedUntil = c.incidentUntil
+		}
+		incident := c.incidentSvc == svc.ID && now.Before(c.incidentUntil)
+		if !incident {
+			state.degradedUntil = time.Time{}
+		}
+		c.mu.Unlock()
 		if incident {
+			p := sim.ProfileForScaled(svc, memScale)
 			sample.CPU = clampF(sample.CPU*2.1+22, 40, 98)
-			sample.Mem = int64(float64(sample.Mem) * 1.28)
-			rt.Health = domain.Health{State: "fail", Message: "健康检查超时（1500ms）", LatencyMs: 1500, CheckedAt: now}
+			// Anchor the memory spike to the profile instead of scaling the previous
+			// sample: the sample we just produced is autoregressive on that history,
+			// so multiplying it every tick compounds into a runaway curve.
+			if floor := p.BaseMemMB * 1.18 * (1 << 20); float64(sample.Mem) < floor {
+				sample.Mem = int64(floor)
+				sample.MemPct = roundF(float64(sample.Mem)/(1<<20)/p.MemLimitMB*100, 1)
+			}
+			rt.Health = sim.Health(svc, now, r, true)
 			rt.Status = domain.StatusDegraded
 		} else {
-			rt.Health = sim.Health(svc, now, r)
+			rt.Health = sim.Health(svc, now, r, false)
 			rt.Status = domain.StatusRunning
 			if rt.Health.State == "fail" {
 				rt.Status = domain.StatusDegraded
 			}
-		}
-		if c.memScale > 0 && c.memScale != 1 {
-			sample.Mem = int64(float64(sample.Mem) * c.memScale)
 		}
 		rt.PID = 40000 + int(seedRestarts(svc.ID))%20000
 		rt.CPU = sample.CPU
@@ -589,6 +660,14 @@ func flatten(m map[string][]domain.Alert) []domain.Alert {
 }
 
 func round1(v float64) float64 { return float64(int(v*10+0.5)) / 10 }
+
+// roundF rounds to the given number of decimals; used for derived display values
+// such as memory-as-percent-of-limit.
+func roundF(v float64, digits int) float64 {
+	p := math.Pow(10, float64(digits))
+	return math.Round(v*p) / p
+}
+
 func clampF(v, lo, hi float64) float64 {
 	if v < lo {
 		return lo

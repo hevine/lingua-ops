@@ -83,7 +83,7 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
       source.addEventListener('open', () => setConnected(true))
 
       source.addEventListener('tick', (evt) => {
-        const tick = JSON.parse((evt as MessageEvent).data) as Tick
+        const tick = unwrap<Tick>(evt as unknown as { data: string })
         const byId = new Map<string, Runtime>(tick.services.map((r) => [r.serviceId, r]))
         setServices((prev) => prev.map((s) => {
           const rt = byId.get(s.id)
@@ -113,17 +113,17 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
       })
 
       source.addEventListener('event', (evt) => {
-        const e = JSON.parse((evt as MessageEvent).data) as EventItem
+        const e = unwrap<EventItem>(evt as unknown as { data: string })
         setEvents((prev) => [e, ...prev].slice(0, 200))
       })
 
       source.addEventListener('service', (evt) => {
-        const s = JSON.parse((evt as MessageEvent).data) as ServiceView
+        const s = unwrap<ServiceView>(evt as unknown as { data: string })
         setServices((prev) => prev.map((item) => (item.id === s.id ? { ...item, ...s } : item)))
       })
 
       source.addEventListener('release', (evt) => {
-        const r = JSON.parse((evt as MessageEvent).data) as Release
+        const r = unwrap<Release>(evt as unknown as { data: string })
         setLiveReleases((prev) => ({ ...prev, [r.id]: r }))
       })
 
@@ -150,6 +150,15 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
   }), [services, overview, events, connected, loading, error, lastTickAt, cpuHistory, memHistory, liveReleases, toasts, pushToast, load, serviceById])
 
   return <LiveContext.Provider value={value}>{children}</LiveContext.Provider>
+}
+
+/** SSE frames are enveloped as {type, data}; tolerate raw payloads too. */
+function unwrap<T>(evt: { data: string }): T {
+  const raw = JSON.parse(evt.data) as { data?: T } | T
+  if (raw && typeof raw === 'object' && 'data' in (raw as Record<string, unknown>)) {
+    return (raw as { data: T }).data
+  }
+  return raw as T
 }
 
 export function useLive(): LiveState {

@@ -17,13 +17,13 @@ export default function TopologyPage() {
   const graph = useMemo<Graph>(() => ({
     nodes: services.map((s) => ({
       id: s.id, name: s.name, kind: s.kind, group: s.group, tier: s.tier,
-      status: s.runtime.status, port: s.port, dependents: s.dependents.length, mode: s.mode,
+      status: s.runtime.status, port: s.port, dependents: (s.dependents ?? []).length, mode: s.mode,
     })),
-    edges: services.flatMap((s) => s.dependsOn.map((d) => ({ from: s.id, to: d }))),
+    edges: services.flatMap((s) => (s.dependsOn ?? []).map((d) => ({ from: s.id, to: d }))),
   }), [services])
 
   const hubs = useMemo(
-    () => [...services].sort((a, b) => b.dependents.length - a.dependents.length).slice(0, 6),
+    () => [...services].sort((a, b) => (b.dependents?.length ?? 0) - (a.dependents?.length ?? 0)).slice(0, 6),
     [services],
   )
 
@@ -32,7 +32,7 @@ export default function TopologyPage() {
     const set = new Set<string>()
     const walk = (id: string) => {
       for (const s of services) {
-        if (s.dependsOn.includes(id) && !set.has(s.id)) {
+        if ((s.dependsOn ?? []).includes(id) && !set.has(s.id)) {
           set.add(s.id)
           walk(s.id)
         }
@@ -47,8 +47,7 @@ export default function TopologyPage() {
 
   return (
     <div className="col" style={{ gap: 16 }}>
-      <div className="grid" style={{ gridTemplateColumns: '1.62fr 1fr', alignItems: 'start' }}>
-        <Panel>
+      <Panel>
           <SectionHead
             title="服务依赖拓扑"
             sub="箭头指向被调用方 · 悬停高亮一跳关系 · 点击查看详情"
@@ -59,7 +58,7 @@ export default function TopologyPage() {
               </div>
             }
           />
-          <Topology graph={graph} selected={selected} onSelect={(id) => setSelected(id)} height={556} />
+          <Topology graph={graph} selected={selected} onSelect={(id) => setSelected(id)} />
           <div className="row" style={{ gap: 14, marginTop: 8, flexWrap: 'wrap' }}>
             <Legend color="var(--k-edge)" label="接入层" />
             <Legend color="var(--k-backend)" label="业务服务" />
@@ -68,9 +67,9 @@ export default function TopologyPage() {
             <Legend color="var(--k-worker)" label="异步任务" />
             <Legend color="var(--k-storage)" label="数据与中间件" />
           </div>
-        </Panel>
+      </Panel>
 
-        <div className="col" style={{ gap: 16 }}>
+      <div className="grid" style={{ gridTemplateColumns: '1.3fr 1fr 1fr', alignItems: 'start' }}>
           <Panel>
             <SectionHead title="选中节点" sub="点击拓扑中的服务" />
             {!selectedSvc ? (
@@ -85,8 +84,8 @@ export default function TopologyPage() {
                 <div className="tiny muted">{selectedSvc.description}</div>
                 <dl className="kv">
                   <dt>层级</dt><dd>L{selectedSvc.tier} · {selectedSvc.group}</dd>
-                  <dt>依赖</dt><dd>{selectedSvc.dependsOn.length ? selectedSvc.dependsOn.join('、') : '无'}</dd>
-                  <dt>调用方</dt><dd>{selectedSvc.dependents.length ? selectedSvc.dependents.join('、') : '无'}</dd>
+                  <dt>依赖</dt><dd>{(selectedSvc.dependsOn ?? []).length ? (selectedSvc.dependsOn ?? []).join('、') : '无'}</dd>
+                  <dt>调用方</dt><dd>{(selectedSvc.dependents ?? []).length ? (selectedSvc.dependents ?? []).join('、') : '无'}</dd>
                   <dt>项目目录</dt><dd className="mono" style={{ fontSize: 11 }}>{selectedSvc.cwd}</dd>
                 </dl>
                 <div className={`alert-item ${impact.length > 2 ? 'critical' : impact.length > 0 ? 'warning' : 'info'}`}>
@@ -124,7 +123,7 @@ export default function TopologyPage() {
                   <span style={{ fontSize: 12.5 }}>{s.name}</span>
                   <span className="mono tiny faint">{s.id}</span>
                   <div className="spacer" />
-                  <span className="chip" style={{ height: 19 }}>{s.dependents.length} 依赖</span>
+                  <span className="chip" style={{ height: 19 }}>{s.dependents?.length ?? 0} 依赖</span>
                 </button>
               ))}
             </div>
@@ -141,15 +140,14 @@ export default function TopologyPage() {
               </div>
               <div className="row" style={{ justifyContent: 'space-between' }}>
                 <span className="tiny muted">叶子依赖（无上游）</span>
-                <span className="chip">{services.filter((s) => s.dependsOn.length === 0).length} 个</span>
+                <span className="chip">{services.filter((s) => (s.dependsOn ?? []).length === 0).length} 个</span>
               </div>
               <div className="row" style={{ justifyContent: 'space-between' }}>
                 <span className="tiny muted">入口服务（无调用方）</span>
-                <span className="chip">{services.filter((s) => s.dependents.length === 0).length} 个</span>
+                <span className="chip">{services.filter((s) => (s.dependents ?? []).length === 0).length} 个</span>
               </div>
             </div>
           </Panel>
-        </div>
       </div>
 
       <ServiceDrawer serviceId={openId} onClose={() => setOpenId(null)} />

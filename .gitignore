@@ -12,6 +12,10 @@ web/node_modules/
 web/.vite/
 web/playwright-report/
 web/test-results/
+web/tsconfig.tsbuildinfo
+# guard against accidental tsc emit next to the sources
+web/src/**/*.js
+web/src/**/*.js.map
 
 # toolchain kept inside the workspace on machines without Go
 .tools/

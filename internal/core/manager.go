@@ -57,10 +57,17 @@ func (m *Manager) view(svc domain.Service) domain.ServiceView {
 	if !ok {
 		rt = domain.Runtime{ServiceID: svc.ID, Status: domain.StatusUnknown, Health: domain.Health{State: "unknown"}}
 	}
+	deps := m.st.Dependents(svc.ID)
+	if deps == nil {
+		deps = []string{}
+	}
+	if svc.DependsOn == nil {
+		svc.DependsOn = []string{}
+	}
 	return domain.ServiceView{
 		Service:    svc,
 		Runtime:    rt,
-		Dependents: m.st.Dependents(svc.ID),
+		Dependents: deps,
 	}
 }
 
@@ -108,7 +115,7 @@ func (m *Manager) Detail(id string) (Detail, error) {
 	}
 	sort.Slice(impact, func(i, j int) bool { return impact[i].Tier < impact[j].Tier })
 
-	return Detail{
+	d := Detail{
 		Service:     view,
 		Metrics:     metrics,
 		Alerts:      m.col.AlertsFor(id),
@@ -117,7 +124,20 @@ func (m *Manager) Detail(id string) (Detail, error) {
 		LogsPreview: nonNilLogs(logs),
 		LogSource:   source,
 		Impact:      impact,
-	}, nil
+	}
+	if d.Alerts == nil {
+		d.Alerts = []domain.Alert{}
+	}
+	if d.Events == nil {
+		d.Events = []domain.Event{}
+	}
+	if d.Releases == nil {
+		d.Releases = []domain.Release{}
+	}
+	if d.Impact == nil {
+		d.Impact = []domain.Service{}
+	}
+	return d, nil
 }
 
 func nonNilLogs(l []domain.LogLine) []domain.LogLine {

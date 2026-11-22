@@ -86,7 +86,7 @@ export default function Releases() {
                   <strong style={{ fontSize: 13.5 }}>{r.serviceName}</strong>
                   <span className="chip outline" style={{ height: 18 }}>{r.env}</span>
                   <span className="mono" style={{ fontSize: 12 }}>{r.version}</span>
-                  {r.prevVersion && <span className="tiny faint mono">← {r.prevVersion}</span>}
+                  {r.prevVersion && <span className="tiny muted mono">从 {r.prevVersion}</span>}
                 </div>
                 <div className="tiny muted">
                   {r.id} · {r.commit} · {r.author} · {dateTime(r.startedAt)}（{relative(r.startedAt)}）
@@ -123,10 +123,31 @@ export default function Releases() {
         )
       })}
 
+      <Panel>
+        <SectionHead title="发布纪律" sub="外语学习宝典团队约定" />
+        <div className="grid" style={{ gridTemplateColumns: 'repeat(3,1fr)', gap: 12 }}>
+          <Discipline index="01" title="灰度必过" detail="灰度 10% 观察错误率与 P95 延迟，任一超标自动中止，不允许跳过。" />
+          <Discipline index="02" title="健康校验后置" detail="全量发布完成即触发探针与依赖连通性校验，失败自动回滚到上一版本。" />
+          <Discipline index="03" title="版本可追溯" detail="每次发布绑定 commit、发布人与变更说明，回滚同样留下审计记录。" />
+        </div>
+      </Panel>
+
       <CreateReleaseModal open={creating} onClose={() => setCreating(false)} services={services} onCreated={(r) => {
         setReleases((prev) => [r, ...prev])
         pushToast(`发布已入队：${r.serviceName} ${r.version}`, 'success')
       }} />
+    </div>
+  )
+}
+
+function Discipline({ index, title, detail }: { index: string; title: string; detail: string }) {
+  return (
+    <div className="glass" style={{ padding: '14px 16px', borderRadius: 18, background: 'var(--glass-lo)' }}>
+      <div className="row" style={{ gap: 8 }}>
+        <span className="mono" style={{ fontSize: 11, color: 'var(--accent)', fontWeight: 700 }}>{index}</span>
+        <strong style={{ fontSize: 12.5 }}>{title}</strong>
+      </div>
+      <div className="tiny muted" style={{ marginTop: 6, lineHeight: 1.55 }}>{detail}</div>
     </div>
   )
 }

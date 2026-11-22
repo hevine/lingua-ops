@@ -53,7 +53,10 @@ export default function Overview() {
   const memPct = res && res.memTotalBytes ? (res.memUsedBytes / res.memTotalBytes) * 100 : 0
   const hostCpu = res?.cpuPercent ?? 0
   const cores = Math.max(1, res?.cpuCores ?? 1)
-  const svcCpuShare = (overview?.serviceCpu ?? 0) / cores
+  const svcCpu = overview?.serviceCpu ?? 0
+  // Per-service CPU is ps-style (100% == one full core), so the fleet total has
+  // to be divided by the core count before it can be compared with host CPU.
+  const svcCpuShare = svcCpu / cores
 
   return (
     <div className="col" style={{ gap: 16 }}>
@@ -106,7 +109,7 @@ export default function Overview() {
         </Panel>
       </div>
 
-      <div className="grid" style={{ gridTemplateColumns: '1.4fr 1fr', alignItems: 'stretch' }}>
+      <div className="grid" style={{ gridTemplateColumns: '1.4fr 1fr', alignItems: 'start' }}>
         <div className="col" style={{ gap: 16 }}>
           <Panel>
             <SectionHead
@@ -124,7 +127,7 @@ export default function Overview() {
             <div className="col" style={{ gap: 10 }}>
               <MetricRow
                 label="服务 CPU" value={`${svcCpuShare.toFixed(1)}% 整机`}
-                detail={`各服务合计 ${(overview?.serviceCpu ?? 0).toFixed(0)}%`}
+                detail={`≈${(svcCpu / 100).toFixed(1)} 核 · 宿主 ${hostCpu.toFixed(0)}%`}
                 ratio={svcCpuShare} color="var(--accent)"
               />
               <MetricRow
@@ -148,7 +151,7 @@ export default function Overview() {
               right={<button className="btn sm ghost" onClick={() => navigate('/events')}>全部 <Icon name="arrow" size={12} /></button>}
             />
             {alerts.length === 0 ? (
-              <div className="col" style={{ alignItems: 'center', gap: 8, padding: '26px 0' }}>
+              <div className="col" style={{ alignItems: 'center', gap: 6, padding: '14px 0 6px' }}>
                 <div style={{ width: 38, height: 38, borderRadius: 14, background: 'color-mix(in srgb, var(--ok) 14%, transparent)', display: 'grid', placeItems: 'center', color: 'var(--ok)' }}>
                   <Icon name="check" size={18} />
                 </div>
@@ -176,7 +179,7 @@ export default function Overview() {
 
         <Panel>
           <SectionHead title="活动流" sub="最近 12 条" right={<button className="btn sm ghost" onClick={() => navigate('/events')}>全部</button>} />
-          <div className="feed" style={{ maxHeight: 560 }}>
+          <div className="feed" style={{ maxHeight: 470 }}>
             {events.slice(0, 12).map((e) => (
               <div className="feed-item" key={e.id}>
                 <span className={`dot ${e.severity === 'critical' ? 'crashed' : e.severity === 'warning' ? 'degraded' : 'running'}`} style={{ marginTop: 5 }} />
@@ -236,9 +239,9 @@ function MetricRow({
 }) {
   return (
     <div className="row" style={{ gap: 10 }}>
-      <div style={{ width: 104 }}>
+      <div style={{ width: 124, minWidth: 0 }}>
         <div style={{ fontSize: 12, fontWeight: 560 }}>{label}</div>
-        <div className="tiny faint">{detail}</div>
+        <div className="tiny faint" style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{detail}</div>
       </div>
       {!hideBar && (
         <div className="bar" style={{ flex: 1 }}>

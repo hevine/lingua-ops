@@ -83,6 +83,11 @@ func (s *Store) ReadLogs(q LogQuery) ([]domain.LogLine, string) {
 		lines = sim.GenerateDay(q.Service, q.Day, until)
 	}
 
+	// A log viewer is only useful if lines are in time order, so enforce it at the
+	// boundary instead of trusting every source (file tail, captured stdout and the
+	// synthetic generator all feed this slice).
+	sort.SliceStable(lines, func(i, j int) bool { return lines[i].At.Before(lines[j].At) })
+
 	filtered := make([]domain.LogLine, 0, len(lines))
 	for _, l := range lines {
 		if q.Level != "" && !strings.EqualFold(l.Level, q.Level) {

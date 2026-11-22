@@ -3,6 +3,7 @@ import { NavLink, Route, Routes, useLocation } from 'react-router-dom'
 import { useLive } from './hooks/useLive'
 import { Icon } from './components/Icons'
 import { Toasts } from './components/Overlay'
+import { ErrorBoundary } from './components/ErrorBoundary'
 import Overview from './pages/Overview'
 import Services from './pages/Services'
 import TopologyPage from './pages/TopologyPage'
@@ -120,6 +121,7 @@ export default function App() {
             </div>
           </header>
 
+          <ErrorBoundary key={location.pathname}>
           <Routes>
             <Route path="/" element={<Overview />} />
             <Route path="/services" element={<Services />} />
@@ -129,6 +131,7 @@ export default function App() {
             <Route path="/events" element={<Events />} />
             <Route path="/settings" element={<Settings />} />
           </Routes>
+          </ErrorBoundary>
         </main>
       </div>
       <Toasts />
