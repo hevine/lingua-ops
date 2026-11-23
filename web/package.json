@@ -9,6 +9,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@waiyubaodian/ui-kit": "file:../../../2026-11-22-14-24-29/ui-kit-sdk",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "react-router-dom": "^7.1.0"

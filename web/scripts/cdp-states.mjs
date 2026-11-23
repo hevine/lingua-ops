@@ -59,29 +59,41 @@ await send('Emulation.setDeviceMetricsOverride', { width: 1680, height: 1100, de
 
 await send('Page.navigate', { url: `${BASE}/#/services` })
 await sleep(7000)
-await evaluate("document.querySelectorAll('.svc-row')[7].click()")
+
+// 登记服务模态：Field / Select 都来自 UI Kit，重点验证下拉浮层
+// （挂在 body 上）不会被模态的 backdrop-filter 裁掉或错位。
+await evaluate("Array.from(document.querySelectorAll('button')).find(b=>b.textContent.includes('登记服务'))?.click()")
+await sleep(1200)
+await shot('ui-modal-create')
+await evaluate("document.querySelector('.ui-select-trigger')?.click()")
+await sleep(600)
+await shot('ui-modal-select')
+await evaluate("document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))")
+await send('Page.navigate', { url: `${BASE}/?fresh=${Date.now()}#/services` })
+await sleep(6000)
+
+// 服务数量会随接入进度变化，固定下标 7 在真实清单里可能不存在；取当前第一行。
+await evaluate("document.querySelectorAll('.svc-row')[0]?.click()")
 await sleep(1800)
 await shot('ui-drawer')
 
-await evaluate("Array.from(document.querySelectorAll('.tab')).find(t=>t.textContent.includes('指标')).click()")
+// 抽屉标签已换成 UI Kit 的 Tabs（.uk-tab），并同时兼容旧的 .tab。
+const TAB = "Array.from(document.querySelectorAll('.uk-tab, .tab'))"
+await evaluate(`${TAB}.find(t=>t.textContent.includes('指标'))?.click()`)
 await sleep(2500)
 await shot('ui-drawer-metrics')
 
-await evaluate("Array.from(document.querySelectorAll('.tab')).find(t=>t.textContent.includes('依赖')).click()")
+await evaluate(`${TAB}.find(t=>t.textContent.includes('依赖'))?.click()`)
 await sleep(1200)
 await shot('ui-drawer-deps')
 
-// A hash change does not remount the app, so the stored theme is only picked up
-// after a real reload — navigating to the same URL with a different hash left the
-// "dark" capture identical to the light one.
-await evaluate("localStorage.setItem('lingua.theme','dark')")
-// A hash change or a reload keeps the document (and therefore the previous route),
-// so navigate to a cache-busted URL instead: that is a fresh document load, which
-// re-reads the stored theme and mounts the overview route cleanly.
+// v0.2 起明暗由 UI Kit 的 wb-mode / data-mode 控制，不再是 lingua.theme。
+// 冷加载（cache-busted URL）才会重新读取持久化值并挂载总览路由。
+await evaluate("localStorage.setItem('wb-mode','dark')")
 await send('Page.navigate', { url: `${BASE}/?t=${Date.now()}#/` })
 await sleep(7000)
 await shot('ui-dark-overview')
 
-await evaluate("localStorage.setItem('lingua.theme','light')")
+await evaluate("localStorage.setItem('wb-mode','light')")
 ws.close()
 chrome.kill()

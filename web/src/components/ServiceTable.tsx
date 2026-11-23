@@ -1,3 +1,4 @@
+import { EmptyState, Meter } from '@waiyubaodian/ui-kit'
 import { useLive } from '../hooks/useLive'
 import type { ServiceView } from '../api/types'
 import { bytes, KIND_COLOR, shortUptime } from '../lib/format'
@@ -15,7 +16,7 @@ export function ServiceTable({
   const { cpuHistory, memHistory } = useLive()
 
   if (items.length === 0) {
-    return <div className="empty">没有符合条件的服务</div>
+    return <EmptyState title="没有符合条件的服务" hint="试试放宽类型或状态筛选" compact />
   }
 
   return (
@@ -32,7 +33,7 @@ export function ServiceTable({
       {items.map((s) => {
         const rt = s.runtime
         const memPct = Math.min(100, rt.memPercent)
-        const barClass = memPct > 85 ? 'crit' : memPct > 65 ? 'warn' : ''
+        const memTone = memPct > 85 ? 'danger' as const : memPct > 65 ? 'warning' as const : 'accent' as const
         return (
           <div
             key={s.id}
@@ -73,9 +74,7 @@ export function ServiceTable({
 
             <div className="col" style={{ gap: 4 }}>
               <span className="svc-cell" style={{ fontSize: 11.5 }}>{bytes(rt.memBytes)}</span>
-              <div className={`bar ${barClass}`} style={{ width: '100%' }}>
-                <i style={{ width: `${memPct}%` }} />
-              </div>
+              <Meter value={memPct} tone={memTone} display={false} height={5} />
             </div>
 
             <div className="row" style={{ justifyContent: 'flex-end', gap: 2 }}>

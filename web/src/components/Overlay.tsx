@@ -1,86 +1,20 @@
-import React, { useEffect } from 'react'
-import { Icon } from './Icons'
+import React from 'react'
+import { Drawer as KitDrawer, Modal as KitModal, ToastHost } from '@waiyubaodian/ui-kit'
+import type { DrawerProps, ModalProps, ToastItem } from '@waiyubaodian/ui-kit'
 import { useLive } from '../hooks/useLive'
 
-export function Drawer({
-  open, onClose, title, subtitle, actions, children,
-}: {
-  open: boolean
-  onClose: () => void
-  title: React.ReactNode
-  subtitle?: React.ReactNode
-  actions?: React.ReactNode
-  children: React.ReactNode
-}) {
-  useEffect(() => {
-    if (!open) return
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
-    window.addEventListener('keydown', onKey)
-    document.body.style.overflow = 'hidden'
-    return () => {
-      window.removeEventListener('keydown', onKey)
-      document.body.style.overflow = ''
-    }
-  }, [open, onClose])
-
-  if (!open) return null
-  return (
-    <>
-      <div className="scrim" onClick={onClose} />
-      <aside className="drawer glass" role="dialog" aria-modal>
-        <div className="drawer-head">
-          <div className="col" style={{ minWidth: 0, gap: 4 }}>
-            <div className="row" style={{ gap: 8 }}>{title}</div>
-            {subtitle && <div className="tiny muted truncate">{subtitle}</div>}
-          </div>
-          <div className="spacer" />
-          {actions}
-          <button className="btn icon ghost" onClick={onClose} aria-label="关闭">
-            <Icon name="close" size={15} />
-          </button>
-        </div>
-        <div className="drawer-body">{children}</div>
-      </aside>
-    </>
-  )
+// 薄适配层：宿主页面继续用 Drawer / Modal / Toasts 这三个名字与原有 props，
+// 视觉与交互（ESC 关闭、滚动锁定、玻璃浮层）由 UI Kit 统一实现。
+export function Drawer(props: Omit<DrawerProps, 'width'>) {
+  return <KitDrawer {...props} />
 }
 
-export function Modal({
-  open, onClose, title, children, footer,
-}: {
-  open: boolean
-  onClose: () => void
-  title: string
-  children: React.ReactNode
-  footer?: React.ReactNode
-}) {
-  if (!open) return null
-  return (
-    <>
-      <div className="scrim" onClick={onClose} />
-      <div className="modal glass" role="dialog" aria-modal>
-        <div className="row" style={{ marginBottom: 16 }}>
-          <h3 style={{ fontSize: 17 }}>{title}</h3>
-          <div className="spacer" />
-          <button className="btn icon ghost" onClick={onClose} aria-label="关闭">
-            <Icon name="close" size={15} />
-          </button>
-        </div>
-        {children}
-        {footer && <div className="row" style={{ marginTop: 20, justifyContent: 'flex-end', gap: 8 }}>{footer}</div>}
-      </div>
-    </>
-  )
+export function Modal(props: Omit<ModalProps, 'width'> & { title: string }) {
+  return <KitModal {...props} />
 }
 
 export function Toasts() {
   const { toasts } = useLive()
-  if (toasts.length === 0) return null
-  return (
-    <div className="toasts">
-      {toasts.map((t) => (
-        <div key={t.id} className={`toast ${t.kind}`}>{t.text}</div>
-      ))}
-    </div>
-  )
+  const items: ToastItem[] = toasts.map((t) => ({ id: t.id, text: t.text, kind: t.kind }))
+  return <ToastHost items={items} />
 }

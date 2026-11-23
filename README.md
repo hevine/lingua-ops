@@ -205,3 +205,49 @@ data/
 - 告警只做面板展示与事件流，尚未接入外部通知（钉钉/企微/邮件）——如需可在 `core.recordEvent` 处加分发；
 - 发布流水当前是内置状态机，未对接真实 CI 系统；
 - 初始 `registry.json` 是"外语学习宝典"的架构蓝图，路径与仓库地址为占位，接入真实服务时请替换。
+
+## 12. 界面与 UI Kit
+
+前端接入独立组件库 [`@waiyubaodian/ui-kit` v0.2.0](../../2026-11-22-14-24-29/ui-kit-sdk/INTEGRATION.md)，
+统一实现 iOS 27 流光玻璃（liquid glass）视觉：**极光背景 → 渐变玻璃层 → 镜面描边 → 指针跟随高光**。
+
+**安装与构建**：`web/package.json` 用 `file:../../../2026-11-22-14-24-29/ui-kit-sdk` 软链安装，
+源码唯一，SDK 改完在 `web/` 重跑 `npm run build` 即可生效。`vite.config.ts` 锁了单一 React 实例
+（`resolve.dedupe` + `alias` + `optimizeDeps.exclude`），`tsconfig.json` 用 `paths` 把 `react` 的类型
+解析锁到宿主 React 19，避免与 SDK 的 `@types/react@18` 混用报 `ReactNode` 不兼容。
+
+**样式分层**：`main.tsx` 先引 `styles.css`（SDK 令牌 + 组件），再引 `styles/glass.css`（业务）。
+业务 CSS **不再定义任何同名颜色变量**，只保留字体/圆角/缓动等私有变量，并把旧别名映射到 SDK 令牌
+（`--glass-hi → var(--glass-strong)`、`--ink-2 → color-mix(var(--ink) 66%)` 等）。
+CSS 变量在使用时才展开，所以换主题/明暗时面板、抽屉、表格、按钮一起变，无需维护第二套深色 CSS。
+
+**主题两根轴**：
+
+| 属性 | 含义 | 取值 / API |
+| --- | --- | --- |
+| `data-theme` | 强调色 | blue / indigo / purple / pink / teal / green / orange / graphite · `applyTheme` `resolveTheme` `saveTheme` |
+| `data-mode` | 明暗 | light / dark · `applyMode` `resolveMode` |
+
+顶栏按钮切明暗，设置页可选 8 套色系并有组件预览面板。旧版 `localStorage['lingua.theme']`（明暗）
+在启动时一次性迁移到 `wb-mode`。`web/index.html` 里另有一段首屏引导脚本，在 module JS 执行前
+就按 `wb-mode` / `wb-theme`（兼容旧 `lingua.theme`）写好两根轴，避免深色模式首帧闪白；
+入口不再写 `data-theme="light"` 这种 v0.1 的旧语义。
+
+**组件映射**（宿主保留原组件名，实现改为组件库的薄适配层，页面零改动）：
+
+| 宿主 | UI Kit |
+| --- | --- |
+| `Panel` `SectionHead` | `GlassPanel` `SectionHeader`（含 `useGlare` 指针高光） |
+| `Drawer` `Modal` `Toasts` | `Drawer` `Modal` `ToastHost`（ESC 关闭 + 滚动锁定） |
+| `Sparkline` `Ring` | `Sparkline` `Ring`（`AreaChart` 绑定后端结构，留在宿主） |
+| `KindChip` `ModeBadge` | `Badge` |
+| 表单 `<input>` `<select>` | `Field` `Select`（登记服务 / 发起发布 / 日志筛选 / 访问控制） |
+| `.btn` 主操作 | `Button`（含 loading、图标、四种 variant） |
+| 抽屉 tab / 时间窗 | `Tabs` |
+| 服务表内存条 | `Meter`（按阈值自动变色） |
+| 总览 KPI 卡 | `StatCard` |
+| 空态 / 悬浮说明 | `EmptyState` `Tooltip` |
+
+> v0.2.0 为本次接入在组件库里新增了上表中的控制台通用组件、暗色令牌层
+> （`--control-*`）与 `applyMode/resolveMode` 主题 API。完整 API 与迁移细节见
+> SDK 的 `INTEGRATION.md` 第 12–13 节。

@@ -5,6 +5,14 @@
    ========================================================================== */
 
 :root {
+  /* ------------------------------------------------------------------
+     接入 @waiyubaodian/ui-kit 后的分层：
+     UI Kit tokens.css 定义唯一一份颜色令牌（--accent / --ink / --glass /
+     --line / --ok / --warn …），本文件只保留宿主业务变量，并把旧的私有
+     别名映射到 SDK 令牌。CSS 变量在使用时才展开，所以 SDK 在
+     [data-theme] / [data-mode] 下换肤时，整个后台会同步变化。
+     切勿在这里重新定义同名变量，否则会盖掉组件库的主题。
+     ------------------------------------------------------------------ */
   --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text",
     "PingFang SC", "Hiragino Sans GB", "Helvetica Neue", Arial, sans-serif;
   --font-mono: "SF Mono", ui-monospace, "JetBrains Mono", Menlo, monospace;
@@ -18,64 +26,45 @@
   --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
 
-  --accent: #0a84ff;
-  --accent-2: #6ac8ff;
-  --indigo: #5e5ce6;
-  --violet: #bf5af2;
-  --teal: #0bb8c8;
-  --ok: #17b978;
-  --warn: #f5a524;
+  /* 宿主私有语义色（与 SDK 不同名） */
   --crit: #f0433a;
   --idle: #97a3b6;
-
+  --indigo: #5e5ce6;
+  --violet: #bf5af2;
   --k-edge: #5e5ce6;
   --k-backend: #0a84ff;
   --k-model: #bf5af2;
   --k-asr: #0bb8c8;
   --k-storage: #17b978;
   --k-worker: #f5a524;
+
+  /* 旧别名 → UI Kit 令牌 */
+  --accent-2: var(--accent-light);
+  --ink-2: color-mix(in srgb, var(--ink) 66%, transparent);
+  --ink-3: color-mix(in srgb, var(--ink) 44%, transparent);
+  --ink-4: color-mix(in srgb, var(--ink) 28%, transparent);
+  --glass-hi: var(--glass-strong);
+  --glass-mid: var(--glass);
+  --glass-lo: var(--glass-soft);
+  --edge: var(--control-edge);
+  --edge-soft: var(--glass-line);
+  --sheen: var(--control-edge);
+  --hover-lift: var(--glass-strong);
+  --track: var(--line);
 }
 
-html[data-theme="light"] {
+html[data-mode="light"] {
   --bg-0: #eef1f9;
-  --ink: #0a1120;
-  --ink-2: rgba(10, 17, 32, 0.66);
-  --ink-3: rgba(10, 17, 32, 0.44);
-  --ink-4: rgba(10, 17, 32, 0.28);
-  --glass-hi: rgba(255, 255, 255, 0.74);
-  --glass-mid: rgba(255, 255, 255, 0.52);
-  --glass-lo: rgba(255, 255, 255, 0.32);
-  --edge: rgba(255, 255, 255, 0.9);
-  --edge-soft: rgba(255, 255, 255, 0.55);
-  --line: rgba(12, 22, 44, 0.075);
-  --line-strong: rgba(12, 22, 44, 0.14);
   --shadow-lg: 0 34px 70px -34px rgba(22, 34, 66, 0.42), 0 10px 28px -16px rgba(22, 34, 66, 0.2);
-  --shadow-sm: 0 8px 22px -14px rgba(22, 34, 66, 0.32);
-  --sheen: rgba(255, 255, 255, 0.85);
-  --hover-lift: rgba(255, 255, 255, 0.9);
-  --track: rgba(12, 22, 44, 0.08);
   --scrim: rgba(16, 22, 40, 0.22);
 }
 
-html[data-theme="dark"] {
+html[data-mode="dark"] {
   --bg-0: #05060b;
-  --ink: #f1f4fa;
-  --ink-2: rgba(241, 244, 250, 0.68);
-  --ink-3: rgba(241, 244, 250, 0.46);
-  --ink-4: rgba(241, 244, 250, 0.28);
-  --glass-hi: rgba(34, 38, 52, 0.66);
-  --glass-mid: rgba(22, 25, 36, 0.52);
-  --glass-lo: rgba(18, 20, 30, 0.32);
-  --edge: rgba(255, 255, 255, 0.14);
-  --edge-soft: rgba(255, 255, 255, 0.07);
-  --line: rgba(255, 255, 255, 0.08);
-  --line-strong: rgba(255, 255, 255, 0.16);
   --shadow-lg: 0 40px 80px -40px rgba(0, 0, 0, 0.9), 0 12px 30px -16px rgba(0, 0, 0, 0.6);
-  --shadow-sm: 0 10px 26px -16px rgba(0, 0, 0, 0.7);
-  --sheen: rgba(255, 255, 255, 0.16);
-  --hover-lift: rgba(255, 255, 255, 0.06);
-  --track: rgba(255, 255, 255, 0.1);
   --scrim: rgba(0, 0, 0, 0.5);
+  --crit: #ff7b78;
+  --idle: #6c7688;
 }
 
 * { box-sizing: border-box; }
@@ -115,17 +104,17 @@ input, select, textarea { font-family: inherit; font-size: inherit; color: inher
   opacity: 0.55;
   will-change: transform;
 }
-html[data-theme="dark"] .aurora .blob { opacity: 0.4; filter: blur(110px); }
+html[data-mode="dark"] .aurora .blob { opacity: 0.4; filter: blur(110px); }
 
 .aurora .b1 { top: -22vw; left: -12vw; background: radial-gradient(circle, #b9d4ff, transparent 68%); animation: drift1 34s var(--ease-out) infinite alternate; }
 .aurora .b2 { top: -18vw; right: -16vw; background: radial-gradient(circle, #ffd3e8, transparent 68%); animation: drift2 42s var(--ease-out) infinite alternate; }
 .aurora .b3 { bottom: -28vw; left: 22vw; background: radial-gradient(circle, #c6f3e8, transparent 68%); animation: drift3 38s var(--ease-out) infinite alternate; }
 .aurora .b4 { bottom: -24vw; right: -6vw; background: radial-gradient(circle, #d9d4ff, transparent 70%); animation: drift1 46s var(--ease-out) infinite alternate-reverse; }
 
-html[data-theme="dark"] .b1 { background: radial-gradient(circle, #123a6b, transparent 68%); }
-html[data-theme="dark"] .b2 { background: radial-gradient(circle, #4a1240, transparent 68%); }
-html[data-theme="dark"] .b3 { background: radial-gradient(circle, #0b3a35, transparent 68%); }
-html[data-theme="dark"] .b4 { background: radial-gradient(circle, #221a55, transparent 70%); }
+html[data-mode="dark"] .b1 { background: radial-gradient(circle, #123a6b, transparent 68%); }
+html[data-mode="dark"] .b2 { background: radial-gradient(circle, #4a1240, transparent 68%); }
+html[data-mode="dark"] .b3 { background: radial-gradient(circle, #0b3a35, transparent 68%); }
+html[data-mode="dark"] .b4 { background: radial-gradient(circle, #221a55, transparent 70%); }
 
 @keyframes drift1 { from { transform: translate3d(0, 0, 0) scale(1); } to { transform: translate3d(6vw, 5vw, 0) scale(1.12); } }
 @keyframes drift2 { from { transform: translate3d(0, 0, 0) scale(1.05); } to { transform: translate3d(-7vw, 6vw, 0) scale(0.94); } }
@@ -188,7 +177,7 @@ html[data-theme="dark"] .b4 { background: radial-gradient(circle, #221a55, trans
   z-index: 1;
 }
 .glass.glare:hover::after { opacity: 0.55; }
-html[data-theme="dark"] .glass.glare:hover::after { opacity: 0.35; }
+html[data-mode="dark"] .glass.glare:hover::after { opacity: 0.35; }
 
 .glass > * { position: relative; z-index: 3; }
 
@@ -219,7 +208,7 @@ html[data-theme="dark"] .glass.glare:hover::after { opacity: 0.35; }
 .brand { display: flex; align-items: center; gap: 10px; padding: 4px 8px 16px; }
 .brand-mark {
   width: 34px; height: 34px; border-radius: 11px;
-  background: linear-gradient(145deg, #0a84ff, #5e5ce6 55%, #bf5af2);
+  background: linear-gradient(145deg, var(--accent), var(--indigo) 55%, var(--violet));
   display: grid; place-items: center;
   color: #fff; font-weight: 700; font-size: 15px;
   box-shadow: 0 8px 18px -8px rgba(10, 132, 255, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.6);
@@ -302,10 +291,11 @@ html[data-theme="dark"] .glass.glare:hover::after { opacity: 0.35; }
 .btn:active { transform: scale(0.97); }
 .btn svg { width: 14px; height: 14px; }
 .btn.primary {
-  background: linear-gradient(150deg, #2f9bff, #0a84ff 60%, #0066d6);
+  /* 与 UI Kit .uk-btn-primary 同一套强调色令牌，换主题色时一起变 */
+  background: linear-gradient(150deg, var(--accent-light), var(--accent) 60%, var(--accent-deep));
   color: #fff;
   border-color: rgba(255, 255, 255, 0.28);
-  box-shadow: 0 12px 26px -14px rgba(10, 132, 255, 0.9), inset 0 1px 0 rgba(255, 255, 255, 0.45);
+  box-shadow: 0 12px 26px -14px rgba(var(--accent-rgb), 0.9), inset 0 1px 0 rgba(255, 255, 255, 0.45);
 }
 .btn.danger { color: var(--crit); }
 .btn.ghost { background: transparent; box-shadow: none; border-color: transparent; color: var(--ink-2); }
@@ -329,7 +319,7 @@ html[data-theme="dark"] .glass.glare:hover::after { opacity: 0.35; }
 .chip.filter { height: 29px; padding: 0 12px; border-radius: 10px; cursor: pointer; font-size: 12px; font-weight: 540; transition: all 200ms var(--ease-out); }
 .chip.filter:hover { background: var(--hover-lift); }
 .chip.filter.on { background: var(--ink); color: var(--bg-0); }
-html[data-theme="dark"] .chip.filter.on { background: var(--ink); color: #0a0d14; }
+html[data-mode="dark"] .chip.filter.on { background: var(--ink); color: #0a0d14; }
 
 .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
 .dot.running { background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 16%, transparent); }
@@ -421,7 +411,7 @@ select.field { cursor: pointer; }
 .svc-id { font-size: 10.5px; color: var(--ink-4); font-family: var(--font-mono); }
 .svc-cell { font-size: 12px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
 .bar { height: 5px; border-radius: 100px; background: var(--track); overflow: hidden; min-width: 44px; }
-.bar > i { display: block; height: 100%; border-radius: 100px; background: linear-gradient(90deg, var(--accent-2), var(--accent)); }
+.bar > i { display: block; height: 100%; border-radius: 100px; background: linear-gradient(90deg, var(--accent-light), var(--accent)); }
 .bar.warn > i { background: linear-gradient(90deg, #ffc86b, var(--warn)); }
 .bar.crit > i { background: linear-gradient(90deg, #ff8f88, var(--crit)); }
 
@@ -480,7 +470,7 @@ select.field { cursor: pointer; }
   animation: slideIn 420ms var(--ease-spring);
   overflow: hidden;
 }
-html[data-theme="dark"] .drawer {
+html[data-mode="dark"] .drawer {
   background: linear-gradient(160deg, rgba(36, 39, 50, 0.94), rgba(18, 20, 28, 0.92));
 }
 

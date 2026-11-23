@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
+import { Button, Field } from '@waiyubaodian/ui-kit'
 import { api, ApiError } from '../api/client'
 import type { LogLine } from '../api/types'
 import { useLive } from '../hooks/useLive'
@@ -96,17 +97,16 @@ export default function Logs() {
               <button className={`chip filter ${auto ? 'on' : ''}`} onClick={() => setAuto(!auto)}>
                 {auto ? '自动刷新' : '已暂停'}
               </button>
-              <button className="btn sm" onClick={() => { void load() }} disabled={busy}>
-                <Icon name="refresh" size={12} />刷新
-              </button>
+              <Button size="sm" leading={<Icon name="refresh" size={12} />} onClick={() => { void load() }} disabled={busy} loading={busy}>
+                刷新
+              </Button>
             </div>
           }
         />
 
         <div className="row" style={{ gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
-          <div className="field" style={{ width: 150 }}>
-            <Icon name="clock" size={13} />
-            <input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+          <div style={{ width: 172 }}>
+            <Field type="date" size="sm" leading={<Icon name="clock" size={13} />} value={date} onChange={setDate} />
           </div>
           <div className="row" style={{ gap: 4 }}>
             {LEVELS.map((l) => (
@@ -116,9 +116,8 @@ export default function Logs() {
               </button>
             ))}
           </div>
-          <div className="field" style={{ flex: 1, minWidth: 180 }}>
-            <Icon name="search" size={13} />
-            <input placeholder="关键字过滤，如 timeout / 500 / asr" value={q} onChange={(e) => setQ(e.target.value)} />
+          <div style={{ flex: 1, minWidth: 180 }}>
+            <Field size="sm" leading={<Icon name="search" size={13} />} placeholder="关键字过滤，如 timeout / 500 / asr" value={q} onChange={setQ} />
           </div>
         </div>
 

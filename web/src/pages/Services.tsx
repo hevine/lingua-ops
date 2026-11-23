@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { Button, Field, Select } from '@waiyubaodian/ui-kit'
 import { api, ApiError } from '../api/client'
 import { useLive } from '../hooks/useLive'
 import { KIND_LABEL } from '../lib/format'
@@ -41,9 +42,14 @@ export default function Services() {
     <div className="col" style={{ gap: 16 }}>
       <Panel tight>
         <div className="row" style={{ gap: 10, flexWrap: 'wrap' }}>
-          <div className="field" style={{ width: 240 }}>
-            <Icon name="search" size={14} />
-            <input placeholder="搜索服务名 / id / 负责人" value={q} onChange={(e) => setQ(e.target.value)} />
+          <div style={{ width: 240 }}>
+            <Field
+              size="sm"
+              leading={<Icon name="search" size={14} />}
+              placeholder="搜索服务名 / id / 负责人"
+              value={q}
+              onChange={setQ}
+            />
           </div>
           <div className="row" style={{ gap: 4 }}>
             {KINDS.map((k) => (
@@ -60,9 +66,9 @@ export default function Services() {
               </button>
             ))}
           </div>
-          <button className="btn primary" onClick={() => setCreating(true)}>
-            <Icon name="plus" size={13} />登记服务
-          </button>
+          <Button variant="primary" leading={<Icon name="plus" size={13} />} onClick={() => setCreating(true)}>
+            登记服务
+          </Button>
         </div>
       </Panel>
 
@@ -108,6 +114,8 @@ function CreateServiceModal({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
+  const set = <K extends keyof typeof form>(key: K, value: string) => setForm((prev) => ({ ...prev, [key]: value }))
+
   const submit = async () => {
     setBusy(true)
     setError(null)
@@ -145,75 +153,75 @@ function CreateServiceModal({
       title="登记一个服务"
       footer={
         <>
-          <button className="btn" onClick={onClose}>取消</button>
-          <button className="btn primary" onClick={submit} disabled={busy || !form.id || !form.name}>
+          <Button onClick={onClose}>取消</Button>
+          <Button variant="primary" onClick={submit} disabled={!form.id || !form.name} loading={busy}>
             {busy ? '提交中…' : '写入服务清单'}
-          </button>
+          </Button>
         </>
       }
     >
       <div className="col" style={{ gap: 10 }}>
         <div className="row" style={{ gap: 10 }}>
-          <div style={{ flex: 1 }}>
-            <div className="label" style={{ marginBottom: 5 }}>服务 ID</div>
-            <div className="field"><input value={form.id} onChange={(e) => setForm({ ...form, id: e.target.value })} placeholder="如 grammar-v2" /></div>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <Field label="服务 ID" value={form.id} onChange={(v) => set('id', v)} placeholder="如 grammar-v2" size="sm" />
           </div>
-          <div style={{ flex: 1 }}>
-            <div className="label" style={{ marginBottom: 5 }}>显示名称</div>
-            <div className="field"><input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="如 语法批改 v2" /></div>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <Field label="显示名称" value={form.name} onChange={(v) => set('name', v)} placeholder="如 语法批改 v2" size="sm" />
           </div>
         </div>
         <div className="row" style={{ gap: 10 }}>
-          <div style={{ flex: 1 }}>
-            <div className="label" style={{ marginBottom: 5 }}>类型</div>
-            <select className="field" value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value })}>
-              {['edge', 'backend', 'model', 'asr', 'storage', 'worker'].map((k) => <option key={k} value={k}>{KIND_LABEL[k]}</option>)}
-            </select>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <Select
+              label="类型"
+              size="sm"
+              value={form.kind}
+              onChange={(v) => set('kind', v)}
+              options={['edge', 'backend', 'model', 'asr', 'storage', 'worker'].map((k) => ({ value: k, label: KIND_LABEL[k] }))}
+              matchWidth
+              block
+            />
           </div>
-          <div style={{ flex: 1 }}>
-            <div className="label" style={{ marginBottom: 5 }}>纳管方式</div>
-            <select className="field" value={form.mode} onChange={(e) => setForm({ ...form, mode: e.target.value })}>
-              <option value="observed">只观测（PID / 日志）</option>
-              <option value="managed">平台托管（启动命令）</option>
-              <option value="demo">演示实例</option>
-            </select>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <Select
+              label="纳管方式"
+              size="sm"
+              value={form.mode}
+              onChange={(v) => set('mode', v)}
+              options={[
+                { value: 'observed', label: '只观测（PID / 日志）' },
+                { value: 'managed', label: '平台托管（启动命令）' },
+                { value: 'demo', label: '演示实例' },
+              ]}
+              matchWidth
+              block
+            />
           </div>
         </div>
         <div className="row" style={{ gap: 10 }}>
-          <div style={{ flex: 1 }}>
-            <div className="label" style={{ marginBottom: 5 }}>端口</div>
-            <div className="field"><input value={form.port} onChange={(e) => setForm({ ...form, port: e.target.value })} placeholder="8106" /></div>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <Field label="端口" value={form.port} onChange={(v) => set('port', v)} placeholder="8106" size="sm" />
           </div>
-          <div style={{ flex: 1 }}>
-            <div className="label" style={{ marginBottom: 5 }}>{form.mode === 'managed' ? '工作目录' : '进程 PID'}</div>
-            <div className="field">
-              <input
-                value={form.mode === 'managed' ? form.cwd : form.pid}
-                onChange={(e) => setForm(form.mode === 'managed' ? { ...form, cwd: e.target.value } : { ...form, pid: e.target.value })}
-                placeholder={form.mode === 'managed' ? '/Users/zhua/Projects/...' : '45231'}
-              />
-            </div>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <Field
+              label={form.mode === 'managed' ? '工作目录' : '进程 PID'}
+              value={form.mode === 'managed' ? form.cwd : form.pid}
+              onChange={(v) => set(form.mode === 'managed' ? 'cwd' : 'pid', v)}
+              placeholder={form.mode === 'managed' ? '/Users/zhua/Projects/...' : '45231'}
+              size="sm"
+            />
           </div>
         </div>
-        <div>
-          <div className="label" style={{ marginBottom: 5 }}>代码仓库</div>
-          <div className="field"><input value={form.repoUrl} onChange={(e) => setForm({ ...form, repoUrl: e.target.value })} placeholder="git@git.pcxx.internal:lingua/xxx.git" /></div>
-        </div>
+        <Field label="代码仓库" value={form.repoUrl} onChange={(v) => set('repoUrl', v)} placeholder="git@git.pcxx.internal:lingua/xxx.git" size="sm" />
         <div className="row" style={{ gap: 10 }}>
-          <div style={{ flex: 1 }}>
-            <div className="label" style={{ marginBottom: 5 }}>分支</div>
-            <div className="field"><input value={form.branch} onChange={(e) => setForm({ ...form, branch: e.target.value })} /></div>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <Field label="分支" value={form.branch} onChange={(v) => set('branch', v)} size="sm" />
           </div>
-          <div style={{ flex: 1 }}>
-            <div className="label" style={{ marginBottom: 5 }}>负责人</div>
-            <div className="field"><input value={form.owner} onChange={(e) => setForm({ ...form, owner: e.target.value })} placeholder="业务研发组" /></div>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <Field label="负责人" value={form.owner} onChange={(v) => set('owner', v)} placeholder="业务研发组" size="sm" />
           </div>
         </div>
         {form.mode === 'observed' && (
-          <div>
-            <div className="label" style={{ marginBottom: 5 }}>日志文件路径（可选）</div>
-            <div className="field"><input value={form.logPath} onChange={(e) => setForm({ ...form, logPath: e.target.value })} placeholder="/var/log/lingua/xxx.log" /></div>
-          </div>
+          <Field label="日志文件路径（可选）" value={form.logPath} onChange={(v) => set('logPath', v)} placeholder="/var/log/lingua/xxx.log" size="sm" />
         )}
         {error && <div className="alert-item critical"><span className="sev" />{error}</div>}
         <div className="tiny faint">服务清单会写入 config/registry.json，可直接纳入 Git 版本管理。</div>

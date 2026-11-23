@@ -2,46 +2,9 @@ import { useId } from 'react'
 import type { Sample } from '../api/types'
 import { bytes } from '../lib/format'
 
-/** Compact sparkline for table rows and KPI cards. */
-export function Sparkline({
-  data, width = 88, height = 28, color = 'var(--accent)', fill = true, strokeWidth = 1.6,
-}: {
-  data: number[]
-  width?: number
-  height?: number
-  color?: string
-  fill?: boolean
-  strokeWidth?: number
-}) {
-  const gid = useId().replace(/:/g, '')
-  if (!data || data.length < 2) {
-    return <svg width={width} height={height} aria-hidden><line x1="0" y1={height / 2} x2={width} y2={height / 2} stroke="var(--line-strong)" strokeWidth="1" strokeDasharray="2 4" /></svg>
-  }
-  const max = Math.max(...data, 1)
-  const min = Math.min(...data, 0)
-  const span = max - min || 1
-  const stepX = width / (data.length - 1)
-  const pts = data.map((v, i) => {
-    const x = i * stepX
-    const y = height - 2 - ((v - min) / span) * (height - 4)
-    return [x, y] as const
-  })
-  const line = pts.map(([x, y], i) => `${i === 0 ? 'M' : 'L'}${x.toFixed(2)},${y.toFixed(2)}`).join(' ')
-  const area = `${line} L${width},${height} L0,${height} Z`
-
-  return (
-    <svg width={width} height={height} aria-hidden style={{ overflow: 'visible' }}>
-      <defs>
-        <linearGradient id={`sp-${gid}`} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor={color} stopOpacity="0.34" />
-          <stop offset="100%" stopColor={color} stopOpacity="0" />
-        </linearGradient>
-      </defs>
-      {fill && <path d={area} fill={`url(#sp-${gid})`} />}
-      <path d={line} fill="none" stroke={color} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  )
-}
+// Sparkline 与 Ring 已沉淀进 UI Kit，宿主继续沿用原名字即可；
+// AreaChart 绑定了后端的 Sample 结构，属于业务图表，留在宿主。
+export { Sparkline, Ring } from '@waiyubaodian/ui-kit'
 
 /** Responsive area chart used on the detail/metrics views. */
 export function AreaChart({
@@ -119,53 +82,6 @@ export function AreaChart({
         <span>{firstAt ? new Date(firstAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }) : '—'}</span>
         {windowLabel && <span className="faint">{windowLabel}</span>}
         <span>{lastAt ? new Date(lastAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }) : '—'}</span>
-      </div>
-    </div>
-  )
-}
-
-/** Circular gauge with a gradient stroke. */
-export function Ring({
-  value, label, sub, color = 'var(--accent)', max = 100, size = 92,
-}: {
-  value: number
-  label: string
-  sub?: string
-  color?: string
-  max?: number
-  size?: number
-}) {
-  const stroke = 7
-  const r = (size - stroke) / 2
-  const c = 2 * Math.PI * r
-  const ratio = Math.max(0, Math.min(1, max === 0 ? 0 : value / max))
-  const gid = useId().replace(/:/g, '')
-  return (
-    <div className="ring-item">
-      <div className="ring-wrap" style={{ width: size, height: size }}>
-        <svg width={size} height={size} style={{ transform: 'rotate(-90deg)' }}>
-          <defs>
-            <linearGradient id={`rg-${gid}`} x1="0" y1="0" x2="1" y2="1">
-              <stop offset="0%" stopColor={color} stopOpacity="0.55" />
-              <stop offset="100%" stopColor={color} stopOpacity="1" />
-            </linearGradient>
-          </defs>
-          <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="var(--track)" strokeWidth={stroke} />
-          <circle
-            cx={size / 2} cy={size / 2} r={r} fill="none"
-            stroke={`url(#rg-${gid})`}
-            strokeWidth={stroke}
-            strokeLinecap="round"
-            strokeDasharray={`${c * ratio} ${c}`}
-            style={{ transition: 'stroke-dasharray 700ms cubic-bezier(.22,1,.36,1)' }}
-          />
-        </svg>
-        <div className="ring-center">
-          <div>
-            <div className="ring-value">{sub ?? Math.round(value)}</div>
-            <div className="ring-label">{label}</div>
-          </div>
-        </div>
       </div>
     </div>
   )

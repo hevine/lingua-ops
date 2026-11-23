@@ -14,7 +14,17 @@
     "resolveJsonModule": true,
     "isolatedModules": true,
     "noEmit": true,
-    "types": ["vite/client"]
+    "types": ["vite/client"],
+    "baseUrl": ".",
+    // UI Kit 通过 file: 软链安装，其 dist/*.d.ts 会按真实路径向上找到 SDK 自带的
+    // @types/react@18；宿主是 React 19，两边 ReactNode 定义不同（19 多了 bigint），
+    // 直接赋值会报 TS2322。把 react 的类型解析锁到宿主这一份即可。
+    "paths": {
+      "react": ["./node_modules/@types/react"],
+      "react/*": ["./node_modules/@types/react/*"],
+      "react-dom": ["./node_modules/@types/react-dom"],
+      "react-dom/*": ["./node_modules/@types/react-dom/*"]
+    }
   },
   "include": ["src"]
 }

@@ -1,5 +1,10 @@
 import React from 'react'
 import { NavLink, Route, Routes, useLocation } from 'react-router-dom'
+import { Button } from '@waiyubaodian/ui-kit'
+import {
+  applyMode, applyTheme, resolveMode, resolveTheme, saveTheme,
+  type ColorMode, type ThemeId,
+} from '@waiyubaodian/ui-kit/theme'
 import { useLive } from './hooks/useLive'
 import { Icon } from './components/Icons'
 import { Toasts } from './components/Overlay'
@@ -39,11 +44,27 @@ export default function App() {
   const alertCount = overview?.alerts.length ?? 0
   const running = overview?.counts.running ?? 0
 
-  const [theme, setTheme] = React.useState<string>(() => localStorage.getItem('lingua.theme') ?? 'light')
+  // 明暗与主题色是两根正交的轴，都由 UI Kit 的主题 API 写入 DOM：
+  //   data-mode  = light | dark        （wb-mode  持久化）
+  //   data-theme = blue | pink | teal… （wb-theme 持久化）
+  // 设置页修改后派发 lingua:appearance，这里同步顶栏图标状态。
+  const [mode, setMode] = React.useState<ColorMode>(() => resolveMode())
+  const [palette, setPalette] = React.useState<ThemeId>(() => resolveTheme('en'))
   React.useEffect(() => {
-    document.documentElement.dataset.theme = theme
-    localStorage.setItem('lingua.theme', theme)
-  }, [theme])
+    applyMode(mode)
+  }, [mode])
+  React.useEffect(() => {
+    applyTheme(palette, 'en')
+    saveTheme('en', palette)
+  }, [palette])
+  React.useEffect(() => {
+    const sync = () => {
+      setMode(resolveMode())
+      setPalette(resolveTheme('en'))
+    }
+    window.addEventListener('lingua:appearance', sync)
+    return () => window.removeEventListener('lingua:appearance', sync)
+  }, [])
 
   return (
     <>
@@ -101,12 +122,19 @@ export default function App() {
                 <span className="live-dot" />
                 {connected ? '实时' : '已断开'}
               </span>
-              <button className="btn icon" onClick={() => { void refresh() }} title="刷新">
+              <Button variant="ghost" size="sm" icon onClick={() => { void refresh() }} title="刷新" aria-label="刷新">
                 <Icon name="refresh" size={15} />
-              </button>
-              <button className="btn icon" onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')} title="切换外观">
-                <Icon name={theme === 'light' ? 'moon' : 'sun'} size={15} />
-              </button>
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                icon
+                onClick={() => setMode(mode === 'light' ? 'dark' : 'light')}
+                title="切换明暗"
+                aria-label="切换明暗"
+              >
+                <Icon name={mode === 'light' ? 'moon' : 'sun'} size={15} />
+              </Button>
               <div
                 title="架构师"
                 style={{

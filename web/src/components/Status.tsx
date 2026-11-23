@@ -1,16 +1,18 @@
+import { Badge } from '@waiyubaodian/ui-kit'
 import { KIND_COLOR, KIND_LABEL, STATUS_LABEL } from '../lib/format'
 import type { Mode, Status } from '../api/types'
 
+// 状态点是业务语义（颜色由状态枚举决定），标签则统一交给 UI Kit 的 Badge，
+// 这样新增 tone / 尺寸 / 描边变体时不用在宿主再改一遍 CSS。
 export function StatusDot({ status, title }: { status: Status | string; title?: string }) {
   return <span className={`dot ${status}`} title={title ?? STATUS_LABEL[status] ?? status} />
 }
 
 export function KindChip({ kind }: { kind: string }) {
   return (
-    <span className="chip">
-      <i className="kdot" style={{ background: KIND_COLOR[kind] ?? 'var(--ink-4)' }} />
+    <Badge size="sm" dot={KIND_COLOR[kind] ?? 'var(--ink-4)'}>
       {KIND_LABEL[kind] ?? kind}
-    </span>
+    </Badge>
   )
 }
 
@@ -30,9 +32,9 @@ export function StatusText({ status }: { status: Status | string }) {
 }
 
 export function ModeBadge({ mode }: { mode: Mode | string }) {
-  if (mode === 'demo') return <span className="badge-demo">演示</span>
-  if (mode === 'observed') return <span className="chip outline" style={{ height: 18 }}>仅观测</span>
-  return <span className="chip outline" style={{ height: 18 }}>托管</span>
+  if (mode === 'demo') return <Badge size="sm" tone="info">演示</Badge>
+  if (mode === 'observed') return <Badge size="sm" outline>仅观测</Badge>
+  return <Badge size="sm" outline>托管</Badge>
 }
 
 export function SeverityBar({ severity }: { severity: string }) {

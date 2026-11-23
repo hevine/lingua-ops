@@ -10,6 +10,7 @@ import { KindChip, StatusDot, StatusText } from './Status'
 import { LogView, SourceBadge } from './LogView'
 import { Pipeline } from './Pipeline'
 import { useNavigate } from 'react-router-dom'
+import { Button, EmptyState, Tabs } from '@waiyubaodian/ui-kit'
 
 const TABS = [
   { key: 'overview', label: '概览' },
@@ -99,31 +100,19 @@ export function ServiceDrawer({ serviceId, onClose }: { serviceId: string | null
       actions={
         svc && (
           <div className="row" style={{ gap: 6 }}>
-            <button className="btn sm" disabled={busy || rt?.status === 'running'} onClick={() => act('start')}>
-              <Icon name="play" size={12} />启动
-            </button>
-            <button className="btn sm" disabled={busy || rt?.status === 'stopped'} onClick={() => act('stop')}>
-              <Icon name="stop" size={12} />停止
-            </button>
-            <button className="btn sm" disabled={busy} onClick={() => act('restart')}>
-              <Icon name="restart" size={12} />重启
-            </button>
+            <Button size="sm" leading={<Icon name="play" size={12} />} disabled={busy || rt?.status === 'running'} onClick={() => act('start')}>启动</Button>
+            <Button size="sm" leading={<Icon name="stop" size={12} />} disabled={busy || rt?.status === 'stopped'} onClick={() => act('stop')}>停止</Button>
+            <Button size="sm" leading={<Icon name="restart" size={12} />} disabled={busy} onClick={() => act('restart')}>重启</Button>
           </div>
         )
       }
     >
       <div className="row" style={{ marginBottom: 16 }}>
-        <div className="tabs">
-          {TABS.map((t) => (
-            <button key={t.key} className={`tab ${tab === t.key ? 'on' : ''}`} onClick={() => setTab(t.key)}>
-              {t.label}
-            </button>
-          ))}
-        </div>
+        <Tabs value={tab} onChange={setTab} options={TABS.map((t) => ({ value: t.key, label: t.label }))} />
         <div className="spacer" />
-        <button className="btn sm ghost" onClick={() => { onClose(); navigate(`/logs?svc=${serviceId}`) }}>
-          <Icon name="logs" size={13} />完整日志
-        </button>
+        <Button size="sm" variant="ghost" leading={<Icon name="logs" size={13} />} onClick={() => { onClose(); navigate(`/logs?svc=${serviceId}`) }}>
+          完整日志
+        </Button>
       </div>
 
       {error && <div className="alert-item critical" style={{ marginBottom: 12 }}><span className="sev" />{error}</div>}
@@ -189,11 +178,7 @@ export function ServiceDrawer({ serviceId, onClose }: { serviceId: string | null
       ) : tab === 'metrics' ? (
         <div className="col" style={{ gap: 18 }}>
           <div className="row">
-            <div className="tabs">
-              {['30m', '1h', '3h', '6h', '24h'].map((w) => (
-                <button key={w} className={`tab ${range === w ? 'on' : ''}`} onClick={() => setRange(w)}>{w}</button>
-              ))}
-            </div>
+            <Tabs size="sm" value={range} onChange={setRange} options={['30m', '1h', '3h', '6h', '24h'].map((w) => ({ value: w, label: w }))} />
             <div className="spacer" />
             <span className="tiny faint">{samples.length} 个采样点</span>
           </div>

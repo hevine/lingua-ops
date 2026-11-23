@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Button, EmptyState, Field, Select } from '@waiyubaodian/ui-kit'
 import { api, ApiError } from '../api/client'
 import type { Release } from '../api/types'
 import { useLive } from '../hooks/useLive'
@@ -65,12 +66,14 @@ export default function Releases() {
           <Stat label="进行中" value={stats.active} color="var(--accent)" />
           <Stat label="失败/回滚" value={stats.failed} color="var(--warn)" />
           <div className="spacer" />
-          <button className="btn" onClick={() => { void load() }}><Icon name="refresh" size={13} />刷新</button>
-          <button className="btn primary" onClick={() => setCreating(true)}><Icon name="plus" size={13} />发起发布</button>
+          <Button size="sm" leading={<Icon name="refresh" size={13} />} onClick={() => { void load() }}>刷新</Button>
+          <Button size="sm" variant="primary" leading={<Icon name="plus" size={13} />} onClick={() => setCreating(true)}>发起发布</Button>
         </div>
       </Panel>
 
-      {merged.length === 0 && <Panel><div className="empty">还没有发布记录</div></Panel>}
+      {merged.length === 0 && (
+        <Panel><EmptyState title="还没有发布记录" hint="从右上角「发起发布」开始一条交付轨迹" compact /></Panel>
+      )}
 
       {merged.map((r) => {
         const st = STATUS[r.status] ?? { label: r.status, color: 'var(--ink-3)' }
@@ -202,45 +205,42 @@ function CreateReleaseModal({
       title="发起一次发布"
       footer={
         <>
-          <button className="btn" onClick={onClose}>取消</button>
-          <button className="btn primary" onClick={submit} disabled={busy || !serviceId || !version}>
+          <Button onClick={onClose}>取消</Button>
+          <Button variant="primary" onClick={submit} disabled={!serviceId || !version} loading={busy}>
             {busy ? '提交中…' : '进入发布流水'}
-          </button>
+          </Button>
         </>
       }
     >
       <div className="col" style={{ gap: 12 }}>
-        <div>
-          <div className="label" style={{ marginBottom: 5 }}>目标服务</div>
-          <select className="field" value={serviceId} onChange={(e) => setServiceId(e.target.value)}>
-            <option value="">选择服务</option>
-            {services.map((s) => (
-              <option key={s.id} value={s.id}>{s.name}（当前 {s.version}）</option>
-            ))}
-          </select>
-        </div>
+        <Select
+          label="目标服务"
+          size="sm"
+          value={serviceId}
+          onChange={setServiceId}
+          placeholder="选择服务"
+          options={services.map((s) => ({ value: s.id, label: s.name, sublabel: `当前 ${s.version}` }))}
+          block
+          matchWidth
+        />
         <div className="row" style={{ gap: 10 }}>
-          <div style={{ flex: 1 }}>
-            <div className="label" style={{ marginBottom: 5 }}>目标版本</div>
-            <div className="field"><input value={version} onChange={(e) => setVersion(e.target.value)} placeholder="v3.8.3" /></div>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <Field label="目标版本" size="sm" value={version} onChange={setVersion} placeholder="v3.8.3" />
           </div>
-          <div style={{ flex: 1 }}>
-            <div className="label" style={{ marginBottom: 5 }}>环境</div>
-            <select className="field" value={env} onChange={(e) => setEnv(e.target.value)}>
-              <option value="dev">dev</option>
-              <option value="staging">staging</option>
-              <option value="prod">prod</option>
-            </select>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <Select
+              label="环境"
+              size="sm"
+              value={env}
+              onChange={setEnv}
+              options={[{ value: 'dev', label: 'dev' }, { value: 'staging', label: 'staging' }, { value: 'prod', label: 'prod' }]}
+              block
+              matchWidth
+            />
           </div>
         </div>
-        <div>
-          <div className="label" style={{ marginBottom: 5 }}>发布人</div>
-          <div className="field"><input value={author} onChange={(e) => setAuthor(e.target.value)} /></div>
-        </div>
-        <div>
-          <div className="label" style={{ marginBottom: 5 }}>变更说明</div>
-          <div className="field"><input value={note} onChange={(e) => setNote(e.target.value)} placeholder="本次改动要点" /></div>
-        </div>
+        <Field label="发布人" size="sm" value={author} onChange={setAuthor} />
+        <Field label="变更说明" size="sm" value={note} onChange={setNote} placeholder="本次改动要点" />
         {current && (
           <div className="tiny muted">
             流水线：构建镜像 → 单元测试 → 灰度 10% → 全量发布 → 健康校验。托管服务在全量发布后会真实重启进程。

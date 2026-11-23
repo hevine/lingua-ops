@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { StatCard } from '@waiyubaodian/ui-kit'
 import { api } from '../api/client'
 import type { Graph } from '../api/types'
 import { useLive } from '../hooks/useLive'
@@ -61,52 +62,50 @@ export default function Overview() {
   return (
     <div className="col" style={{ gap: 16 }}>
       <div className="kpis">
-        <Panel className="kpi" lift>
-          <div className="kpi-label"><Icon name="server" size={13} />纳管服务</div>
-          <div className="kpi-value num">{counts?.total ?? services.length}<span className="kpi-unit">个</span></div>
-          <div className="kpi-foot">
-            <span>托管 {counts?.managed ?? 0}</span>
-            <span className="faint">·</span>
-            <span>观测 {counts?.observed ?? 0}</span>
-            <span className="faint">·</span>
+        <StatCard
+          className="kpi"
+          label={<><Icon name="server" size={13} />纳管服务</>}
+          value={counts?.total ?? services.length}
+          unit="个"
+          foot={<>
+            <span>托管 {counts?.managed ?? 0}</span><span className="faint">·</span>
+            <span>观测 {counts?.observed ?? 0}</span><span className="faint">·</span>
             <span>演示 {counts?.demo ?? 0}</span>
-          </div>
-          <div className="kpi-spark"><Sparkline data={cpuSeries} width={82} height={26} color="var(--accent)" /></div>
-        </Panel>
+          </>}
+          sparkline={<Sparkline data={cpuSeries} width={82} height={26} color="var(--accent)" />}
+        />
 
-        <Panel className="kpi" lift>
-          <div className="kpi-label"><Icon name="activity" size={13} />运行中</div>
-          <div className="kpi-value num" style={{ color: 'var(--ok)' }}>
-            {counts?.running ?? 0}<span className="kpi-unit">/ {counts?.total ?? services.length}</span>
-          </div>
-          <div className="kpi-foot">
+        <StatCard
+          className="kpi"
+          label={<><Icon name="activity" size={13} />运行中</>}
+          value={<span style={{ color: 'var(--ok)' }}>{counts?.running ?? 0}</span>}
+          unit={`/ ${counts?.total ?? services.length}`}
+          foot={<>
             {counts?.degraded ? <span style={{ color: 'var(--warn)' }}>降级 {counts.degraded}</span> : <span>全部健康</span>}
-            <span className="faint">·</span>
-            <span>异常 {counts?.crashed ?? 0}</span>
-          </div>
-        </Panel>
+            <span className="faint">·</span><span>异常 {counts?.crashed ?? 0}</span>
+          </>}
+        />
 
-        <Panel className="kpi" lift>
-          <div className="kpi-label"><Icon name="alert" size={13} />活跃告警</div>
-          <div className="kpi-value num" style={{ color: critical > 0 ? 'var(--crit)' : warning > 0 ? 'var(--warn)' : 'var(--ink)' }}>
-            {alerts.length}<span className="kpi-unit">条</span>
-          </div>
-          <div className="kpi-foot">
-            <span style={{ color: 'var(--crit)' }}>严重 {critical}</span>
-            <span className="faint">·</span>
+        <StatCard
+          className="kpi"
+          label={<><Icon name="alert" size={13} />活跃告警</>}
+          value={<span style={{ color: critical > 0 ? 'var(--crit)' : warning > 0 ? 'var(--warn)' : 'var(--ink)' }}>{alerts.length}</span>}
+          unit="条"
+          foot={<>
+            <span style={{ color: 'var(--crit)' }}>严重 {critical}</span><span className="faint">·</span>
             <span style={{ color: 'var(--warn)' }}>警告 {warning}</span>
-          </div>
-        </Panel>
+          </>}
+        />
 
-        <Panel className="kpi" lift>
-          <div className="kpi-label"><Icon name="memory" size={13} />服务内存合计</div>
-          <div className="kpi-value num">{bytes(overview?.serviceMem ?? 0)}</div>
-          <div className="kpi-foot">
-            <span>宿主机已用 {pct(memPct)}</span>
-            <span className="faint">·</span>
+        <StatCard
+          className="kpi"
+          label={<><Icon name="memory" size={13} />服务内存合计</>}
+          value={bytes(overview?.serviceMem ?? 0)}
+          foot={<>
+            <span>宿主机已用 {pct(memPct)}</span><span className="faint">·</span>
             <span>{bytes(res?.memTotalBytes)}</span>
-          </div>
-        </Panel>
+          </>}
+        />
       </div>
 
       <div className="grid" style={{ gridTemplateColumns: '1.4fr 1fr', alignItems: 'start' }}>
