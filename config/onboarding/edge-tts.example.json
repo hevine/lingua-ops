@@ -1,0 +1,23 @@
+{
+  "_comment": "Edge Neural TTS 常驻封装模板。把 4 个 CHANGE_ME_* 换成实际绝对路径；command 必须是装了 edge-tts 的 venv 解释器。完整说明见 docs/ONBOARDING.md 第 11 节，本机已验证的可直接提交版本也在那一节。",
+  "id": "edge-tts",
+  "name": "Edge Neural 语音合成",
+  "kind": "model",
+  "group": "外语学习宝典",
+  "description": "微软 Edge Neural TTS（edge-tts 7.3.1）常驻 HTTP 封装：/health 本地探活、/status 运行时长与合成计数、POST /tts 输出 mp3。合成依赖外网微软端点。",
+  "owner": "CHANGE_ME_负责组",
+  "tier": 3,
+  "mode": "managed",
+  "command": "CHANGE_ME_VENV_PYTHON",
+  "args": ["CHANGE_ME_LINGUA_OPS_ROOT/services/edge-neural-tts.py", "--port", "8109"],
+  "cwd": "CHANGE_ME_LINGUA_OPS_ROOT/services",
+  "env": { "PYTHONUNBUFFERED": "1", "TTS_SYNTH_TIMEOUT": "10" },
+  "port": 8109,
+  "healthPath": "/health",
+  "repoUrl": "CHANGE_ME_LINGUA_OPS_ROOT",
+  "branch": "main",
+  "version": "v7.3.1",
+  "dependsOn": [],
+  "tags": ["P1", "tts", "edge-neural", "model-service", "needs-internet"],
+  "autoStart": false
+}

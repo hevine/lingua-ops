@@ -2,502 +2,129 @@
   "version": 1,
   "services": [
     {
-      "id": "nginx-edge",
-      "name": "边缘接入网关",
-      "kind": "edge",
-      "group": "接入层",
-      "description": "TLS 终止、静态资源、/ws 升级转发；对外唯一入口",
-      "owner": "基础架构组",
-      "tier": 0,
-      "mode": "demo",
-      "cwd": "/Users/zhua/Projects/lingua/nginx-edge",
-      "port": 443,
-      "healthPath": "/healthz",
-      "repoUrl": "git@git.pcxx.internal:lingua/nginx-edge.git",
-      "branch": "main",
-      "version": "v3.8.1",
-      "dependsOn": [
-        "gateway-api"
-      ],
-      "tags": [
-        "P0",
-        "nginx"
-      ],
-      "autoStart": false,
-      "createdAt": "2026-11-08T18:19:20.836041+08:00",
-      "updatedAt": "2026-11-08T18:19:20.836041+08:00"
-    },
-    {
-      "id": "gateway-api",
-      "name": "统一 API 网关",
+      "id": "lingua-ops",
+      "name": "LinguaOps 服务治理台",
       "kind": "backend",
-      "group": "业务中台",
-      "description": "BFF 聚合层，鉴权、限流、参数校验与业务服务编排",
-      "owner": "业务研发组",
+      "group": "服务治理",
+      "description": "平台本体自举接入（单二进制 Go + React）；被监控对象即监控者，由外部终端运行",
+      "owner": "",
       "tier": 1,
-      "mode": "demo",
-      "cwd": "/Users/zhua/Projects/lingua/gateway-api",
-      "port": 8080,
-      "healthPath": "/healthz",
-      "repoUrl": "git@git.pcxx.internal:lingua/gateway-api.git",
+      "mode": "observed",
+      "cwd": "",
+      "port": 8787,
+      "healthPath": "/api/health",
+      "logPath": "/Users/zhua/.workbuddy/logs/sandbox/20261122/sandbox_4854_000.log",
+      "repoUrl": "/Users/zhua/WorkBuddy/2026-11-22-18-07-57/lingua-ops",
       "branch": "main",
-      "version": "v3.8.1",
+      "version": "",
+      "dependsOn": [],
+      "tags": [
+        "P0",
+        "platform"
+      ],
+      "autoStart": false,
+      "createdAt": "2026-11-22T20:14:44.334007+08:00",
+      "updatedAt": "2026-11-22T20:15:32.745719+08:00"
+    },
+    {
+      "id": "waiyu-api",
+      "name": "外语宝典主服务",
+      "kind": "backend",
+      "group": "外语学习宝典",
+      "description": "Express 单体：REST API + SQLite（.data/app.db）+ 静态前端；内置本地 Edge TTS 子进程（.voice-venv）与听力音频存储",
+      "owner": "",
+      "tier": 2,
+      "mode": "managed",
+      "cwd": "/Users/zhua/WorkBuddy/2026-11-04-12-41-53/waiyu-baodian",
+      "command": "/usr/local/bin/node",
+      "args": [
+        "node_modules/.bin/tsx",
+        "server/src/index.ts"
+      ],
+      "env": {
+        "NODE_ENV": "production",
+        "PATH": "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+      },
+      "port": 4399,
+      "healthPath": "/api/health",
+      "repoUrl": "/Users/zhua/WorkBuddy/2026-11-04-12-41-53/waiyu-baodian",
+      "branch": "main",
+      "version": "v1.0.0",
       "dependsOn": [
-        "user-service",
-        "content-service",
-        "practice-service",
-        "progress-service",
-        "order-service",
-        "redis-cache"
+        "local-asr"
       ],
       "tags": [
         "P0",
-        "Go"
+        "prod"
       ],
-      "autoStart": false,
-      "createdAt": "2026-11-08T18:19:20.836041+08:00",
-      "updatedAt": "2026-11-08T18:19:20.836041+08:00"
+      "autoStart": true,
+      "createdAt": "2026-11-22T20:14:29.133138+08:00",
+      "updatedAt": "2026-11-22T20:24:02.152718+08:00"
     },
     {
-      "id": "progress-service",
-      "name": "学习进度服务",
-      "kind": "backend",
-      "group": "业务中台",
-      "description": "学习时长、连续打卡、复习曲线计算",
-      "owner": "业务研发组",
-      "tier": 2,
-      "mode": "demo",
-      "cwd": "/Users/zhua/Projects/lingua/progress-service",
-      "port": 8104,
-      "healthPath": "/healthz",
-      "repoUrl": "git@git.pcxx.internal:lingua/progress-service.git",
-      "branch": "main",
-      "version": "v3.8.0",
-      "dependsOn": [
-        "postgres-main",
-        "redis-cache"
-      ],
-      "tags": [
-        "P1",
-        "Go"
-      ],
-      "autoStart": false,
-      "createdAt": "2026-11-08T18:19:20.836041+08:00",
-      "updatedAt": "2026-11-08T18:19:20.836041+08:00"
-    },
-    {
-      "id": "order-service",
-      "name": "支付与订单",
-      "kind": "backend",
-      "group": "业务中台",
-      "description": "课程购买、订阅续费、退款与对账",
-      "owner": "业务研发组",
-      "tier": 2,
-      "mode": "demo",
-      "cwd": "/Users/zhua/Projects/lingua/order-service",
-      "port": 8105,
-      "healthPath": "/healthz",
-      "repoUrl": "git@git.pcxx.internal:lingua/order-service.git",
-      "branch": "main",
-      "version": "v3.8.0",
-      "dependsOn": [
-        "postgres-main",
-        "notify-worker"
-      ],
-      "tags": [
-        "P1",
-        "Java"
-      ],
-      "autoStart": false,
-      "createdAt": "2026-11-08T18:19:20.836041+08:00",
-      "updatedAt": "2026-11-08T18:19:20.836041+08:00"
-    },
-    {
-      "id": "user-service",
-      "name": "用户与权益服务",
-      "kind": "backend",
-      "group": "业务中台",
-      "description": "账号、登录态、会员权益与学习目标",
-      "owner": "业务研发组",
-      "tier": 2,
-      "mode": "demo",
-      "cwd": "/Users/zhua/Projects/lingua/user-service",
-      "port": 8101,
-      "healthPath": "/healthz",
-      "repoUrl": "git@git.pcxx.internal:lingua/user-service.git",
-      "branch": "main",
-      "version": "v3.8.0",
-      "dependsOn": [
-        "postgres-main",
-        "redis-cache"
-      ],
-      "tags": [
-        "P0",
-        "Go"
-      ],
-      "autoStart": false,
-      "createdAt": "2026-11-08T18:19:20.836041+08:00",
-      "updatedAt": "2026-11-08T18:19:20.836041+08:00"
-    },
-    {
-      "id": "practice-service",
-      "name": "练习与口语作业",
-      "kind": "backend",
-      "group": "业务中台",
-      "description": "听说读写练习提交、批改编排与错题归集",
-      "owner": "业务研发组",
-      "tier": 2,
-      "mode": "demo",
-      "cwd": "/Users/zhua/Projects/lingua/practice-service",
-      "port": 8103,
-      "healthPath": "/healthz",
-      "repoUrl": "git@git.pcxx.internal:lingua/practice-service.git",
-      "branch": "main",
-      "version": "v3.8.0",
-      "dependsOn": [
-        "asr-gateway",
-        "llm-orchestrator",
-        "postgres-main"
-      ],
-      "tags": [
-        "P0",
-        "Go"
-      ],
-      "autoStart": false,
-      "createdAt": "2026-11-08T18:19:20.836041+08:00",
-      "updatedAt": "2026-11-08T18:19:20.836041+08:00"
-    },
-    {
-      "id": "content-service",
-      "name": "课程内容服务",
-      "kind": "backend",
-      "group": "业务中台",
-      "description": "课文、词库、题库与音频资源元数据",
-      "owner": "业务研发组",
-      "tier": 2,
-      "mode": "demo",
-      "cwd": "/Users/zhua/Projects/lingua/content-service",
-      "port": 8102,
-      "healthPath": "/healthz",
-      "repoUrl": "git@git.pcxx.internal:lingua/content-service.git",
-      "branch": "main",
-      "version": "v3.8.0",
-      "dependsOn": [
-        "postgres-main",
-        "minio-oss"
-      ],
-      "tags": [
-        "P0",
-        "Go"
-      ],
-      "autoStart": false,
-      "createdAt": "2026-11-08T18:19:20.836041+08:00",
-      "updatedAt": "2026-11-08T18:19:20.836041+08:00"
-    },
-    {
-      "id": "pron-score",
-      "name": "发音评测服务",
+      "id": "local-asr",
+      "name": "本地语音识别兜底",
       "kind": "asr",
-      "group": "智能语音",
-      "description": "GOP 音素级打分、流利度与重音评估",
-      "owner": "语音算法组",
+      "group": "外语学习宝典",
+      "description": "SenseVoiceSmall + FunASR 本地兜底线路（OpenAI 兼容 /v1/audio/transcriptions），只听 127.0.0.1:8108；模型按需加载、空闲 10 分钟释放，线上 ASR 线路全挂时由主服务自动拉起",
+      "owner": "",
       "tier": 3,
-      "mode": "demo",
-      "cwd": "/Users/zhua/Projects/lingua/pron-score",
-      "port": 8302,
-      "healthPath": "/healthz",
-      "repoUrl": "git@git.pcxx.internal:lingua/pron-score.git",
+      "mode": "observed",
+      "cwd": "",
+      "port": 8108,
+      "healthPath": "/health",
+      "logPath": "/Users/zhua/WorkBuddy/2026-11-04-12-41-53/waiyu-baodian/local-asr/logs/asr-local.log",
+      "repoUrl": "/Users/zhua/WorkBuddy/2026-11-04-12-41-53/waiyu-baodian/local-asr",
       "branch": "main",
-      "version": "v3.7.9",
-      "dependsOn": [
-        "redis-cache"
-      ],
-      "tags": [
-        "P0",
-        "Python"
-      ],
-      "autoStart": false,
-      "createdAt": "2026-11-08T18:19:20.836041+08:00",
-      "updatedAt": "2026-11-08T18:19:20.836041+08:00"
-    },
-    {
-      "id": "asr-stream",
-      "name": "流式识别引擎",
-      "kind": "asr",
-      "group": "智能语音",
-      "description": "SenseVoice/FunASR 流式解码，RTF 实时率核心指标",
-      "owner": "语音算法组",
-      "tier": 3,
-      "mode": "demo",
-      "cwd": "/Users/zhua/Projects/lingua/asr-stream",
-      "port": 8301,
-      "healthPath": "/healthz",
-      "repoUrl": "git@git.pcxx.internal:lingua/asr-stream.git",
-      "branch": "main",
-      "version": "v3.8.1",
-      "dependsOn": [
-        "redis-cache",
-        "minio-oss"
-      ],
-      "tags": [
-        "P0",
-        "Python"
-      ],
-      "autoStart": false,
-      "createdAt": "2026-11-08T18:19:20.836041+08:00",
-      "updatedAt": "2026-11-08T18:19:20.836041+08:00"
-    },
-    {
-      "id": "asr-gateway",
-      "name": "语音识别网关",
-      "kind": "asr",
-      "group": "智能语音",
-      "description": "WebSocket 音频接入、分片路由、结果回写",
-      "owner": "语音算法组",
-      "tier": 3,
-      "mode": "demo",
-      "cwd": "/Users/zhua/Projects/lingua/asr-gateway",
-      "port": 8300,
-      "healthPath": "/healthz",
-      "repoUrl": "git@git.pcxx.internal:lingua/asr-gateway.git",
-      "branch": "main",
-      "version": "v3.8.0",
-      "dependsOn": [
-        "asr-stream",
-        "pron-score"
-      ],
-      "tags": [
-        "P0",
-        "Go"
-      ],
-      "autoStart": false,
-      "createdAt": "2026-11-08T18:19:20.836041+08:00",
-      "updatedAt": "2026-11-08T18:19:20.836041+08:00"
-    },
-    {
-      "id": "tutor-llm",
-      "name": "AI 口语陪练模型",
-      "kind": "model",
-      "group": "模型推理",
-      "description": "Qwen2.5-7B-Instruct vLLM 推理，独占 GPU0",
-      "owner": "模型平台组",
-      "tier": 3,
-      "mode": "demo",
-      "cwd": "/Users/zhua/Projects/lingua/tutor-llm",
-      "port": 8201,
-      "healthPath": "/healthz",
-      "repoUrl": "git@git.pcxx.internal:lingua/tutor-llm.git",
-      "branch": "main",
-      "version": "v3.8.2",
-      "dependsOn": [],
-      "tags": [
-        "P0",
-        "vLLM"
-      ],
-      "autoStart": false,
-      "createdAt": "2026-11-08T18:19:20.836041+08:00",
-      "updatedAt": "2026-11-08T18:19:20.836041+08:00"
-    },
-    {
-      "id": "llm-orchestrator",
-      "name": "大模型编排层",
-      "kind": "model",
-      "group": "模型推理",
-      "description": "Prompt 组装、工具调用、多模型路由与降级",
-      "owner": "模型平台组",
-      "tier": 3,
-      "mode": "demo",
-      "cwd": "/Users/zhua/Projects/lingua/llm-orchestrator",
-      "port": 8200,
-      "healthPath": "/healthz",
-      "repoUrl": "git@git.pcxx.internal:lingua/llm-orchestrator.git",
-      "branch": "main",
-      "version": "v3.8.1",
-      "dependsOn": [
-        "tutor-llm",
-        "translate-model",
-        "grammar-checker",
-        "redis-cache"
-      ],
-      "tags": [
-        "P0",
-        "Python"
-      ],
-      "autoStart": false,
-      "createdAt": "2026-11-08T18:19:20.836041+08:00",
-      "updatedAt": "2026-11-08T18:19:20.836041+08:00"
-    },
-    {
-      "id": "translate-model",
-      "name": "翻译模型服务",
-      "kind": "model",
-      "group": "模型推理",
-      "description": "中英互译 CTranslate2 INT8，批量低延迟",
-      "owner": "模型平台组",
-      "tier": 3,
-      "mode": "demo",
-      "cwd": "/Users/zhua/Projects/lingua/translate-model",
-      "port": 8202,
-      "healthPath": "/healthz",
-      "repoUrl": "git@git.pcxx.internal:lingua/translate-model.git",
-      "branch": "main",
-      "version": "v3.8.0",
-      "prevVersion": "v3.8.0",
+      "version": "",
       "dependsOn": [],
       "tags": [
         "P1",
-        "CT2"
+        "asr",
+        "local-model",
+        "fallback"
       ],
       "autoStart": false,
-      "createdAt": "2026-11-08T18:19:20.836041+08:00",
-      "updatedAt": "2026-11-22T18:41:57.604227+08:00"
+      "createdAt": "2026-11-22T20:24:01.923176+08:00",
+      "updatedAt": "2026-11-22T20:24:01.923176+08:00"
     },
     {
-      "id": "grammar-checker",
-      "name": "语法批改模型",
+      "id": "edge-tts",
+      "name": "Edge Neural 语音合成",
       "kind": "model",
-      "group": "模型推理",
-      "description": "作文语法纠错与改写建议",
-      "owner": "模型平台组",
+      "group": "外语学习宝典",
+      "description": "微软 Edge Neural TTS（edge-tts 7.3.1）常驻 HTTP 封装：/health 本地探活、/status 运行时长与合成计数、POST /tts 输出 mp3。引擎来自 .voice-venv；与 waiyu-api 内置 spawn 子进程同源，本条目把语音合成提升为独立可观测服务（合成依赖外网微软端点）。",
+      "owner": "架构组",
       "tier": 3,
-      "mode": "demo",
-      "cwd": "/Users/zhua/Projects/lingua/grammar-checker",
-      "port": 8203,
-      "healthPath": "/healthz",
-      "repoUrl": "git@git.pcxx.internal:lingua/grammar-checker.git",
+      "mode": "managed",
+      "cwd": "/Users/zhua/WorkBuddy/2026-11-22-18-07-57/lingua-ops/services",
+      "command": "/Users/zhua/WorkBuddy/2026-11-04-12-41-53/waiyu-baodian/.voice-venv/bin/python",
+      "args": [
+        "/Users/zhua/WorkBuddy/2026-11-22-18-07-57/lingua-ops/services/edge-neural-tts.py",
+        "--port",
+        "8109"
+      ],
+      "env": {
+        "PYTHONUNBUFFERED": "1",
+        "TTS_SYNTH_TIMEOUT": "10"
+      },
+      "port": 8109,
+      "healthPath": "/health",
+      "repoUrl": "/Users/zhua/WorkBuddy/2026-11-22-18-07-57/lingua-ops",
       "branch": "main",
-      "version": "v3.8.0",
+      "version": "v7.3.1",
+      "prevVersion": "v7.3.1",
       "dependsOn": [],
       "tags": [
         "P1",
-        "ONNX"
+        "tts",
+        "edge-neural",
+        "model-service",
+        "needs-internet"
       ],
       "autoStart": false,
-      "createdAt": "2026-11-08T18:19:20.836041+08:00",
-      "updatedAt": "2026-11-08T18:19:20.836041+08:00"
-    },
-    {
-      "id": "tts-service",
-      "name": "语音合成服务",
-      "kind": "model",
-      "group": "模型推理",
-      "description": "CosyVoice 多音色合成，缓存命中音频直出",
-      "owner": "模型平台组",
-      "tier": 3,
-      "mode": "demo",
-      "cwd": "/Users/zhua/Projects/lingua/tts-service",
-      "port": 8210,
-      "healthPath": "/healthz",
-      "repoUrl": "git@git.pcxx.internal:lingua/tts-service.git",
-      "branch": "main",
-      "version": "v3.8.0",
-      "dependsOn": [
-        "minio-oss"
-      ],
-      "tags": [
-        "P1",
-        "Python"
-      ],
-      "autoStart": false,
-      "createdAt": "2026-11-08T18:19:20.836041+08:00",
-      "updatedAt": "2026-11-08T18:19:20.836041+08:00"
-    },
-    {
-      "id": "notify-worker",
-      "name": "消息触达 Worker",
-      "kind": "worker",
-      "group": "业务中台",
-      "description": "站内信、学习提醒、支付回调异步消费",
-      "owner": "业务研发组",
-      "tier": 2,
-      "mode": "demo",
-      "cwd": "/Users/zhua/Projects/lingua/notify-worker",
-      "healthPath": "/healthz",
-      "repoUrl": "git@git.pcxx.internal:lingua/notify-worker.git",
-      "branch": "main",
-      "version": "v3.8.0",
-      "dependsOn": [
-        "redis-cache"
-      ],
-      "tags": [
-        "P2",
-        "Go"
-      ],
-      "autoStart": false,
-      "createdAt": "2026-11-08T18:19:20.836041+08:00",
-      "updatedAt": "2026-11-08T18:19:20.836041+08:00"
-    },
-    {
-      "id": "postgres-main",
-      "name": "主数据库",
-      "kind": "storage",
-      "group": "数据与中间件",
-      "description": "PostgreSQL 16 主库，业务数据唯一事实源",
-      "owner": "基础架构组",
-      "tier": 4,
-      "mode": "demo",
-      "cwd": "/Users/zhua/Projects/lingua/postgres-main",
-      "port": 5432,
-      "healthPath": "/healthz",
-      "repoUrl": "git@git.pcxx.internal:lingua/postgres-main.git",
-      "branch": "main",
-      "version": "v3.8.0",
-      "dependsOn": [],
-      "tags": [
-        "P0",
-        "Postgres"
-      ],
-      "autoStart": false,
-      "createdAt": "2026-11-08T18:19:20.836041+08:00",
-      "updatedAt": "2026-11-08T18:19:20.836041+08:00"
-    },
-    {
-      "id": "minio-oss",
-      "name": "对象存储",
-      "kind": "storage",
-      "group": "数据与中间件",
-      "description": "用户录音、合成音频与导出文件",
-      "owner": "基础架构组",
-      "tier": 4,
-      "mode": "demo",
-      "cwd": "/Users/zhua/Projects/lingua/minio-oss",
-      "port": 9000,
-      "healthPath": "/healthz",
-      "repoUrl": "git@git.pcxx.internal:lingua/minio-oss.git",
-      "branch": "main",
-      "version": "v3.8.0",
-      "dependsOn": [],
-      "tags": [
-        "P1",
-        "MinIO"
-      ],
-      "autoStart": false,
-      "createdAt": "2026-11-08T18:19:20.836041+08:00",
-      "updatedAt": "2026-11-08T18:19:20.836041+08:00"
-    },
-    {
-      "id": "redis-cache",
-      "name": "缓存与队列",
-      "kind": "storage",
-      "group": "数据与中间件",
-      "description": "会话、热词、ASR 分片缓冲与限流计数",
-      "owner": "基础架构组",
-      "tier": 4,
-      "mode": "demo",
-      "cwd": "/Users/zhua/Projects/lingua/redis-cache",
-      "port": 6379,
-      "healthPath": "/healthz",
-      "repoUrl": "git@git.pcxx.internal:lingua/redis-cache.git",
-      "branch": "main",
-      "version": "v3.8.0",
-      "dependsOn": [],
-      "tags": [
-        "P0",
-        "Redis"
-      ],
-      "autoStart": false,
-      "createdAt": "2026-11-08T18:19:20.836041+08:00",
-      "updatedAt": "2026-11-08T18:19:20.836041+08:00"
+      "createdAt": "2026-11-22T20:54:30.834417+08:00",
+      "updatedAt": "2026-11-22T20:55:54.904279+08:00"
     }
   ]
 }

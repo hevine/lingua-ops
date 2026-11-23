@@ -272,8 +272,10 @@ curl -s "$BASE/api/events?limit=10"
 | --- | --- | --- | --- | --- | --- | --- |
 | `probe-observed` | observed | 19101 | 演练 · `/tmp/lingua-probe` | 架构组 | ✅ 见第 10 节 | 已删除，仅作演练 |
 | `probe-managed` | managed | 19102 | 演练 · `/tmp/lingua-probe` | 架构组 | ✅ 见第 10 节 | 已删除，仅作演练 |
-| | | | | | | |
-| | | | | | | |
+| `waiyu-api` | managed | 4399 | 外语学习宝典 · `/Users/zhua/WorkBuddy/2026-11-04-12-41-53/waiyu-baodian` | 待填 | ✅ 2026-11-22 | `running` / health ok / pid=端口反查+平台fork / `dataSource=process` / `logSource=captured`；日志面板 `data.lines`；cpu/mem=0 为沙箱禁 ps 预期（7.3）；`dependsOn=[local-asr]` |
+| `local-asr` | observed | 8108 | 外语学习宝典语音兜底 · `…/waiyu-baodian/local-asr` | 待填 | ✅ 2026-11-22 | `running` / health ok（/health）/ pid=36712 端口反查 / `dataSource=process` / `logSource=file`（logs/asr-local.log，含 FunASR 实时识别日志）；19 个蓝图 demo 已全部清理（先 PATCH 清空 `dependsOn` 再 DELETE，避免 `service_in_use` 依赖锁） |
+| `lingua-ops` | observed | 8787 | 服务治理台自举 · `/Users/zhua/WorkBuddy/2026-11-22-18-07-57/lingua-ops` | 待填 | ✅ 2026-11-22 | `running` / health ok / `dataSource=process` / `logSource=file`（logPath=所在沙箱重定向日志，按日轮换，建议改为稳定路径，见 8.1） |
+| `edge-tts` | managed | 8109 | Edge Neural 语音合成 · `…/lingua-ops/services/edge-neural-tts.py`（引擎在 `…/waiyu-baodian/.voice-venv`） | 架构组 | ✅ 见第 11 节 | 一次性子进程 → 常驻 HTTP 封装；`running` / health ok 4ms / pid=69236 平台fork / `uptimeSec` 自记 / `logSource=captured`；真实合成 20016B mp3；发布 5 阶段后真实重启并回滚；`dependsOn=[]`（不制造假依赖，见 11.4） |
 
 ---
 
@@ -318,6 +320,121 @@ python3 scripts/onboarding-probe.py 19101 /tmp/lingua-probe/service.log &   # �
 | 全量测试 | `go test ./...` 通过（含 `parseETime`、日志级别剥离、事故内存不越界等回归） |
 
 **本轮为接入顺带修掉的 5 个问题**：`lsof` 绝对路径兜底、PID 解析失败时用探活兜底判定、日志级别前缀剥离、`observed` 只填端口即可登记、主动停止不报 critical 且不重复记事件。
+
+---
+
+## 11. 特例：把「按需子进程」接成常驻可观测服务（Edge Neural TTS）
+
+### 11.1 能不能接？——能，但要先补一层常驻壳
+
+`edge-tts 7.3.1`（微软 Edge Neural 语音合成）在「外语学习宝典」里原本**不是一个服务**，
+而是被 `waiyu-api` 按需 `spawn` 的一次性子进程：
+
+- 入口 `…/waiyu-baodian/scripts/edge_tts_synth.py`：`stdin` 收 JSON、`stdout` 吐 mp3、用完即退；
+- 由 `server/src/services/edgeTts.ts` 调用，**不常驻、不监听端口、没有稳定 PID**。
+
+治理台两种真实模式都以「常驻 PID + 端口探活」为前提（`observed` 从监听端口反查 PID，
+`managed` 由平台 fork 常驻进程），所以**这类用完即走的进程无法直接登记**：硬填 `port`
+也会因没有监听而被判「进程未运行」。按目的二选一：
+
+| 目的 | 做法 | 结果 |
+| --- | --- | --- |
+| 让「语音合成能力」成为独立条目，有运行时长 / 资源 / 异常 / 日志 / 发布 / 依赖 | 补一层常驻 HTTP 封装，`managed` 托管（**本轮采用**） | ✅ 完整可观测，平台统一启停 |
+| 只把它当 `waiyu-api` 的内部实现 | 不新增条目，在主服务日志/指标里体现 | 无独立条目，也不出现在拓扑里 |
+
+### 11.2 封装层：`services/edge-neural-tts.py`
+
+标准库 `http.server` 实现，零额外依赖；必须用**装了 edge-tts 的解释器**执行
+（本机 `…/waiyu-baodian/.voice-venv/bin/python`，已确认 `edge-tts 7.3.1` + `aiohttp 3.14.5`；
+默认 `python3` 里没有这个包）。
+
+| 端点 | 用途 | 联网 |
+| --- | --- | --- |
+| `GET /health` `/healthz` | 平台探活，**只报本地就绪**（引擎可 import、版本可读），恒 200 | ❌ 绝不联网，适配 1500ms 探针超时 |
+| `GET /status` | 运行时长、合成成功/失败计数、最近耗时、`online` 状态 | ❌ 纯本地 |
+| `POST /tts` `/v1/audio/speech` | `{"text","voice","rate"}` → `audio/mpeg` | ✅ 访问微软 Edge 语音端点 |
+| `GET /voices` | 嗓音清单，联网失败回落内置清单 | ✅（允许失败） |
+| `--probe` | 只打印版本后退出，不联网不监听，供第 5 节自检 | ❌ |
+
+**口径里最重要的一条**：`/health` 的 `ok` = 「本地引擎就绪」，**不等于「此刻能合成」**。
+离线或上游拒绝时 `POST /tts` 返回 503 并打一条 `ERROR` 日志（被平台 stdout 捕获，出现在日志页），
+但 `/health` 仍为 ok —— 外网不可达不等于服务挂了，否则会制造假降级告警。
+合成能力是否可用看 `/status` 的 `synthOk / synthFailed / online`。
+
+### 11.3 本机已验证、可直接提交的登记 JSON
+
+```json
+{
+  "id": "edge-tts",
+  "name": "Edge Neural 语音合成",
+  "kind": "model",
+  "group": "外语学习宝典",
+  "description": "微软 Edge Neural TTS（edge-tts 7.3.1）常驻 HTTP 封装：/health 本地探活、/status 运行时长与合成计数、POST /tts 输出 mp3。引擎来自 .voice-venv；与 waiyu-api 内置 spawn 子进程同源，本条目把语音合成提升为独立可观测服务（合成依赖外网微软端点）。",
+  "owner": "架构组",
+  "tier": 3,
+  "mode": "managed",
+  "command": "/Users/zhua/WorkBuddy/2026-11-04-12-41-53/waiyu-baodian/.voice-venv/bin/python",
+  "args": ["/Users/zhua/WorkBuddy/2026-11-22-18-07-57/lingua-ops/services/edge-neural-tts.py", "--port", "8109"],
+  "cwd": "/Users/zhua/WorkBuddy/2026-11-22-18-07-57/lingua-ops/services",
+  "env": { "PYTHONUNBUFFERED": "1", "TTS_SYNTH_TIMEOUT": "10" },
+  "port": 8109,
+  "healthPath": "/health",
+  "repoUrl": "/Users/zhua/WorkBuddy/2026-11-22-18-07-57/lingua-ops",
+  "branch": "main",
+  "version": "v7.3.1",
+  "dependsOn": [],
+  "tags": ["P1", "tts", "edge-neural", "model-service", "needs-internet"],
+  "autoStart": false
+}
+```
+
+要点（都能在代码里对上）：`command` 必须是 venv 解释器的**绝对路径**；`args` 用脚本绝对路径 +
+`--port`；`env` 是**追加**到平台环境（`os.Environ()` + append，见 `supervisor.Manager.Start`），
+给 `PYTHONUNBUFFERED=1` 让 stdout 即时进日志页；`healthPath=/health`；
+`kind=model`（平台无 tts 枚举，模型服务 + `tts` 标签）；`autoStart=false` 先手动 `start` 验证。
+
+自检（第 5 节同款）：
+```bash
+VENV=/Users/zhua/WorkBuddy/2026-11-04-12-41-53/waiyu-baodian/.voice-venv/bin/python
+"$VENV" services/edge-neural-tts.py --probe          # edge-tts 7.3.1
+curl -s http://127.0.0.1:8109/health                 # {"status":"ok", ...}
+curl -s http://127.0.0.1:8109/status
+curl -s -X POST http://127.0.0.1:8109/tts -H 'Content-Type: application/json' \
+  -d '{"text":"你好","voice":"zh-CN-XiaoxiaoNeural"}' -o /tmp/a.mp3 -w '%{http_code} %{size_download}\n'
+```
+
+### 11.4 依赖关系怎么建模（别制造假依赖）
+
+`dependsOn: []`（本轮）。原因：当前业务调用路径是 `waiyu-api` **spawn 本地脚本**，
+并不请求这个 HTTP 服务；标成依赖会画出一条并不存在的边，故障影响面也随之失真。
+它在拓扑里是独立节点，唯一外部依赖是微软语音端点（平台拓扑图不表达外部依赖，故以
+`needs-internet` 标签提示）。
+
+若将来把 `edgeTts.ts` 改为统一走这个 HTTP 服务（属另一个任务），再把 `edge-tts` 加进
+`waiyu-api.dependsOn` —— 那时这条边才是真的，`dependency_down` 告警与影响面才有意义。
+
+### 11.5 本轮实测（2026-11-22，本机外网可用）
+
+| 项 | 结果 |
+| --- | --- |
+| 登记 + `start` | `running`，平台 fork `pid=69236`，`health ok 4ms`，`dataSource=process`，`logSource=captured` |
+| 运行时长 | `uptimeSec` 由平台自记（不依赖 `ps`）；`restarts=0` |
+| 日志 | boot banner + 每次探活 access log + 合成结果行，均解析为 `INFO`，级别无重复 |
+| 真实合成 | `POST /tts` → `200`，`20016 bytes` MPEG mp3，`1.5s`；`/status` 显示 `synthOk=1 online=true` |
+| 事件流 | 仅「已登记」+「由平台启动」两条 `info`，**0 条 critical** |
+| 发布流 | 5 阶段全 `success`，`v7.3.1→v7.3.2`，**managed 真实重启**（`pid 69236→69687`、uptime 归零、health 恢复 ok）；演练后回滚回 `v7.3.1` |
+| 拓扑 / 全局 | 4 节点 / 1 边，4 个服务全 `running`，0 告警 |
+
+> **发布流口径**：治理台的发布是「状态机编排 + 真实进程重启」，不是真实 CI 构建/部署
+> （不会真的编译或换包）。上面的 `v7.3.2` 只是一条发布记录，演练完已回滚，
+> 清单里的 `version` 与真实引擎版本保持一致。
+
+### 11.6 复用这个套路接别的「一次性 CLI」
+
+任何「库 / CLI 型」能力（ffmpeg 转码、离线打分脚本、模型推理 CLI）都可照此接入：
+① 写一个常驻 HTTP 壳，`/health` 只做本地自检、绝不依赖外部；② 把真正的调用放在另一个
+端点，失败写 `ERROR` 日志但不拖累探活；③ `managed` 登记、`command` 指向对应 venv 解释器；
+④ 只有当该能力确实被某服务调用时，才把依赖边补到调用方。
 
 ---
 

@@ -50,7 +50,7 @@ make dev                # Vite :5173，/api 已代理到 8787
 
 ## 3. 纳管真实服务
 
-> **要逐个对接真实服务，请直接用 [`docs/ONBOARDING.md`（服务接入单）](docs/ONBOARDING.md)**：含字段字典、可复制的 JSON 模板、自检命令、验收标准与排错手册；`config/onboarding/*.example.json` 是可直接 `curl -d @` 的模板，`scripts/onboarding-probe.py` 可在没有真实服务时空跑整条链路。
+> **要逐个对接真实服务，请直接用 [`docs/ONBOARDING.md`（服务接入单）](docs/ONBOARDING.md)**：含字段字典、可复制的 JSON 模板、自检命令、验收标准与排错手册；`config/onboarding/*.example.json` 是可直接 `curl -d @` 的模板，`scripts/onboarding-probe.py` 可在没有真实服务时空跑整条链路。像 Edge Neural TTS 这类「按需 spawn、用完即退」的一次性子进程如何接成常驻可观测服务，见[接入单第 11 节](docs/ONBOARDING.md)与 `services/edge-neural-tts.py`。
 
 服务清单在 `config/registry.json`，每个条目就是一段可评审的 JSON。三种纳管方式：
 
