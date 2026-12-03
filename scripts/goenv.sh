@@ -1,10 +1,12 @@
 #!/bin/sh
-# Local toolchain shim: this machine has no system Go, so the workspace keeps its
-# own copy under .tools/. Source this before building:  . scripts/goenv.sh
-# 路径由当前目录推导（在仓库根或 scripts/ 下 source 都行），不写死绝对路径，目录搬迁后仍可用
+# Local toolchain shim: this machine has no system Go, so the repository keeps its
+# own copy under .tools/ (installed by scripts/bootstrap.sh).
+# Source this from the repository root (or from scripts/) before building:
+#   . scripts/goenv.sh
+# 被 source 时拿不到脚本自身路径，因此按当前目录推导；目录名不写死，搬迁后仍可用
 _repo="$PWD"
 case "$_repo" in */scripts) _repo="$(cd "$_repo/.." && pwd)" ;; esac
-TOOLS="$(cd "$_repo/.." && pwd)/.tools"
+TOOLS="$_repo/.tools"
 export GOROOT="$TOOLS/go"
 export GOPATH="$TOOLS/gopath"
 export GOCACHE="$TOOLS/gocache"

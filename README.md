@@ -69,7 +69,7 @@ make dev                # Vite :5173，/api 已代理到 8787
   "kind": "model",
   "group": "模型推理",
   "mode": "managed",
-  "cwd": "/Users/zhua/Projects/lingua/grammar-checker",
+  "cwd": "../../grammar-checker",
   "command": "python3 -m app.server --port 8203",
   "env": { "CUDA_VISIBLE_DEVICES": "1" },
   "port": 8203,

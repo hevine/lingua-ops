@@ -58,9 +58,13 @@ func (m *Manager) Start(svc domain.Service) (int, error) {
 	if strings.TrimSpace(svc.Command) == "" {
 		return 0, apperr.Invalid("missing_command", "未配置启动命令")
 	}
-	if svc.Cwd != "" {
-		if st, err := os.Stat(svc.Cwd); err != nil || !st.IsDir() {
-			return 0, apperr.Invalid("cwd_missing", "工作目录不存在: "+svc.Cwd)
+	// Registry entries may be relative so the workspace stays movable; resolve
+	// them here, at the point of use, so the file on disk never gets rewritten
+	// with machine-specific absolute paths.
+	cwd := m.store.ResolvePath(svc.Cwd)
+	if cwd != "" {
+		if st, err := os.Stat(cwd); err != nil || !st.IsDir() {
+			return 0, apperr.Invalid("cwd_missing", "工作目录不存在: "+svc.Cwd+" (解析为 "+cwd+")")
 		}
 	}
 
@@ -76,9 +80,9 @@ func (m *Manager) Start(svc domain.Service) (int, error) {
 	if len(args) == 0 && strings.ContainsAny(svc.Command, " \t") {
 		cmd = exec.Command("/bin/sh", "-c", svc.Command)
 	} else {
-		cmd = exec.Command(svc.Command, args...)
+		cmd = exec.Command(m.store.ResolveCommand(svc.Command, cwd), args...)
 	}
-	cmd.Dir = svc.Cwd
+	cmd.Dir = cwd
 	cmd.Env = os.Environ()
 	for k, v := range svc.Env {
 		cmd.Env = append(cmd.Env, k+"="+v)

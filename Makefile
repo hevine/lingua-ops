@@ -20,6 +20,11 @@ web:
 	cd web && npm install --no-audit --no-fund && npm run build
 
 build: web
+	@mkdir -p bin
+	# On macOS, overwriting a binary in place while the old process still maps it
+	# invalidates the file's code signature, and every later launch gets SIGKILL.
+	# Unlink first so the build writes a fresh inode (the running process is unaffected).
+	@rm -f bin/lingua-ops
 	$(GO) build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o bin/lingua-ops ./cmd/lingua-ops
 
 run:

@@ -59,9 +59,9 @@ func (s *Store) ReadLogs(q LogQuery) ([]domain.LogLine, string) {
 	var lines []domain.LogLine
 	source := "synthetic"
 
-	if q.Service.LogPath != "" {
-		if st, err := os.Stat(q.Service.LogPath); err == nil && !st.IsDir() {
-			lines = parseFileTail(q.Service.LogPath, q.Day, 2<<20)
+	if logPath := s.ResolvePath(q.Service.LogPath); logPath != "" {
+		if st, err := os.Stat(logPath); err == nil && !st.IsDir() {
+			lines = parseFileTail(logPath, q.Day, 2<<20)
 			source = "file"
 		}
 	}

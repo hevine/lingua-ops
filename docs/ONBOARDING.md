@@ -13,7 +13,7 @@
 | 你的情况 | 选 mode | 最少要填的字段 |
 | --- | --- | --- |
 | 服务已经在别的终端 / IDE / pm2 里跑着，不想改启动方式 | `observed` | `id` `name` `kind` `mode` `port` |
-| 希望平台统一启停、捕获 stdout、自动记录运行时长 | `managed` | 上面 + `command`（+ `cwd`，建议绝对路径） |
+| 希望平台统一启停、捕获 stdout、自动记录运行时长 | `managed` | 上面 + `command`（+ `cwd`，可写相对路径，规则见「路径写法」） |
 | 还没接，先占位演示 | `demo` | 上面前 4 个字段 |
 
 最短路径（**只填端口即可接入，pid 不需要**）：
@@ -95,15 +95,21 @@ APP_DATA_DIR=./data-asr \
 | `port` | int | observed 见下 | HTTP 探活端口；平台探活走 `127.0.0.1` |
 | `healthPath` | string | | 默认 `/healthz`，需返回 < 400 |
 | `pid` | int | | **建议省略**：进程重启必然失配，平台会从监听端口自动反查 |
-| `logPath` | string | | 日志文件**绝对**路径，必须是文件不是目录 |
-| `command` | string | managed ✅ | 启动命令；含空格且无 `args` 时走 `/bin/sh -c` |
-| `args` | []string | | 与 `command` 配合直接 exec，推荐用绝对路径 |
+| `logPath` | string | | 日志文件路径，必须是文件不是目录；相对路径规则见下 |
+| `command` | string | managed ✅ | 启动命令；含空格且无 `args` 时走 `/bin/sh -c`；裸命令名走 PATH，带 `/` 的相对路径相对 `cwd` |
+| `args` | []string | | 与 `command` 配合直接 exec；进程工作目录是 `cwd`，文件参数写相对 `cwd` 的路径即可 |
 | `env` | map | | 追加到进程环境变量 |
-| `cwd` | string | | 填了就必须是已存在的目录，否则启动报 `cwd_missing` |
+| `cwd` | string | | 填了就必须是已存在的目录，否则启动报 `cwd_missing`；相对路径规则见下 |
 | `repoUrl` `branch` | string | | 项目目录 / 仓库地址，界面「发布」页展示 |
 | `tags` | []string | | 如 `["P0","asr"]` |
 | `autoStart` | bool | | 平台启动 1.5s 后自动拉起（仅 managed 有意义） |
 | `createdAt` `updatedAt` | | | 平台生成，**不要填** |
+
+**路径写法（换机器不用改）**：`cwd` / `logPath` / `repoUrl` 的相对路径以 **`registry.json` 所在目录**为基准。
+本仓库的 registry 在 `config/` 下，因此 `../services` 指仓库内的 `services/`，`../../waiyu-baodian` 指与本仓库
+同级的宝典项目，`..` 指本仓库根目录。`command` 的相对路径以服务 `cwd` 为基准；裸命令名
+（`node`、`python3`）按 PATH 查找，此时要保证启动治理台的终端 PATH 里有正确的解释器。`~` 会展开。
+解析发生在使用时（`store.ResolvePath` / `ResolveCommand`），写回文件时保持你填的原样，绝对路径照样兼容。
 
 **会被拒绝的写法**（错误码 `invalid_service` / `unknown_dependency` / `dependency_cycle`）：
 
@@ -157,8 +163,8 @@ APP_DATA_DIR=./data-asr \
   "owner": "算法组",
   "tier": 3,
   "mode": "managed",
-  "cwd": "/Users/zhua/Projects/lingua/grammar-checker",
-  "command": "/usr/local/bin/python3",
+  "cwd": "../../grammar-checker",
+  "command": "python3",
   "args": ["-m", "app.server", "--port", "8203"],
   "env": { "CUDA_VISIBLE_DEVICES": "1" },
   "port": 8203,
@@ -169,7 +175,7 @@ APP_DATA_DIR=./data-asr \
 }
 ```
 
-> `command` 取 `command -v python3` / `command -v node` 的**绝对路径**，避免服务进程 PATH 太短找不到解释器。平台用独立进程组启动，停止时 SIGTERM → 宽限 → SIGKILL，会连带子进程一起收掉；stdout/stderr 按日落到 `data/logs/<id>/`，日志来源显示 `captured`。
+> `command` 写裸命令名（`python3` / `node`）时按治理台进程的 PATH 查找；venv 解释器建议写成相对 `cwd` 的路径（如 `../../xxx/.voice-venv/bin/python`），换机器不用改。平台用独立进程组启动，停止时 SIGTERM → 宽限 → SIGKILL，会连带子进程一起收掉；stdout/stderr 按日落到 `data/logs/<id>/`，日志来源显示 `captured`。
 
 ### 3.3 `demo` → 真实服务（不新增条目，只改模式）
 
@@ -254,7 +260,7 @@ curl -s "$BASE/api/events?limit=10"
 
 **7.3 `进程指标不可读（ps 受限或属主不同）`** — 沙箱禁用 `ps` 或进程属主不同。此时 `cpu` / `memBytes` / `uptimeSec` 为 0 属**预期**，但 `status` 仍应为 `running`（探活通过）。`managed` 由平台自己记 `startedAt`，uptime 不受影响。想拿到完整指标就用 `managed`，或在允许 `ps` 的环境跑。
 
-**7.4 `logSource=synthetic` / 日志为空** — 没读到文件。`logPath` 必须是**绝对路径且是文件**，日期参数要用日志实际产生的那天。优先级：`logPath` 文件 → 平台捕获文件 → 模拟流。
+**7.4 `logSource=synthetic` / 日志为空** — 没读到文件。`logPath` 必须指向**文件**（相对路径以 `config/` 为基准），日期参数要用日志实际产生的那天。优先级：`logPath` 文件 → 平台捕获文件 → 模拟流。
 
 **7.5 日志出现 `DEBUG DEBUG ...` 或时间倒序** — 旧构建。当前版本会把级别前缀从消息里剥掉（界面已有独立级别列），并在读取出口统一按时间排序。用 1.2 确认二进制是新的。
 
@@ -373,13 +379,13 @@ python3 scripts/onboarding-probe.py 19101 /tmp/lingua-probe/service.log &   # �
   "owner": "架构组",
   "tier": 3,
   "mode": "managed",
-  "command": "/Users/zhua/workSpace/projects/waiyu-baodian/.voice-venv/bin/python",
-  "args": ["/Users/zhua/workSpace/projects/lingua-ops/services/edge-neural-tts.py", "--port", "8109"],
-  "cwd": "/Users/zhua/workSpace/projects/lingua-ops/services",
+  "cwd": "../services",
+  "command": "../../waiyu-baodian/.voice-venv/bin/python",
+  "args": ["edge-neural-tts.py", "--port", "8109"],
   "env": { "PYTHONUNBUFFERED": "1", "TTS_SYNTH_TIMEOUT": "10" },
   "port": 8109,
   "healthPath": "/health",
-  "repoUrl": "/Users/zhua/workSpace/projects/lingua-ops",
+  "repoUrl": "..",
   "branch": "main",
   "version": "v7.3.1",
   "dependsOn": [],
@@ -388,14 +394,15 @@ python3 scripts/onboarding-probe.py 19101 /tmp/lingua-probe/service.log &   # �
 }
 ```
 
-要点（都能在代码里对上）：`command` 必须是 venv 解释器的**绝对路径**；`args` 用脚本绝对路径 +
-`--port`；`env` 是**追加**到平台环境（`os.Environ()` + append，见 `supervisor.Manager.Start`），
+要点（都能在代码里对上）：路径一律写**相对路径**（规则见 1.2，换机器不用改）：`cwd: "../services"`
+是相对 registry.json 所在的 `config/` 目录；`command` 相对 `cwd` 解析到同级宝典的 venv 解释器；
+`args` 的脚本名相对进程工作目录。`env` 是**追加**到平台环境（`os.Environ()` + append，见 `supervisor.Manager.Start`），
 给 `PYTHONUNBUFFERED=1` 让 stdout 即时进日志页；`healthPath=/health`；
 `kind=model`（平台无 tts 枚举，模型服务 + `tts` 标签）；`autoStart=false` 先手动 `start` 验证。
 
 自检（第 5 节同款）：
 ```bash
-VENV=/Users/zhua/workSpace/projects/waiyu-baodian/.voice-venv/bin/python
+VENV=../waiyu-baodian/.voice-venv/bin/python
 "$VENV" services/edge-neural-tts.py --probe          # edge-tts 7.3.1
 curl -s http://127.0.0.1:8109/health                 # {"status":"ok", ...}
 curl -s http://127.0.0.1:8109/status

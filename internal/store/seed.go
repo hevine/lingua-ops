@@ -82,7 +82,7 @@ func defaultServices() []domain.Service {
 		if s.Version == "" {
 			s.Version = "v3.8.0"
 		}
-		s.Cwd = "/Users/zhua/Projects/lingua/" + s.ID
+		s.Cwd = "/opt/lingua/" + s.ID
 		s.RepoURL = "git@git.pcxx.internal:lingua/" + s.ID + ".git"
 		s.Branch = "main"
 		s.HealthPath = "/healthz"

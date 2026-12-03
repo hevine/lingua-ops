@@ -204,7 +204,7 @@ function CreateServiceModal({
               label={form.mode === 'managed' ? '工作目录' : '进程 PID'}
               value={form.mode === 'managed' ? form.cwd : form.pid}
               onChange={(v) => set(form.mode === 'managed' ? 'cwd' : 'pid', v)}
-              placeholder={form.mode === 'managed' ? '/Users/zhua/Projects/...' : '45231'}
+              placeholder={form.mode === 'managed' ? '../../项目目录（相对 config/，或绝对路径）' : '45231'}
               size="sm"
             />
           </div>

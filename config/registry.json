@@ -13,8 +13,8 @@
       "cwd": "",
       "port": 8787,
       "healthPath": "/api/health",
-      "logPath": "/Users/zhua/.workbuddy/logs/sandbox/20261122/sandbox_4854_000.log",
-      "repoUrl": "/Users/zhua/workSpace/projects/lingua-ops",
+      "logPath": "",
+      "repoUrl": "..",
       "branch": "main",
       "version": "",
       "dependsOn": [],
@@ -35,19 +35,17 @@
       "owner": "",
       "tier": 2,
       "mode": "managed",
-      "cwd": "/Users/zhua/workSpace/projects/waiyu-baodian",
-      "command": "/usr/local/bin/node",
+      "cwd": "../../waiyu-baodian",
+      "command": "node_modules/.bin/tsx",
       "args": [
-        "node_modules/.bin/tsx",
         "server/src/index.ts"
       ],
       "env": {
-        "NODE_ENV": "production",
-        "PATH": "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+        "NODE_ENV": "production"
       },
       "port": 4399,
       "healthPath": "/api/health",
-      "repoUrl": "/Users/zhua/workSpace/projects/waiyu-baodian",
+      "repoUrl": "../../waiyu-baodian",
       "branch": "main",
       "version": "v1.0.0",
       "dependsOn": [
@@ -73,8 +71,8 @@
       "cwd": "",
       "port": 8108,
       "healthPath": "/health",
-      "logPath": "/Users/zhua/workSpace/projects/waiyu-baodian/local-asr/logs/asr-local.log",
-      "repoUrl": "/Users/zhua/workSpace/projects/waiyu-baodian/local-asr",
+      "logPath": "../../waiyu-baodian/local-asr/logs/asr-local.log",
+      "repoUrl": "../../waiyu-baodian/local-asr",
       "branch": "main",
       "version": "",
       "dependsOn": [],
@@ -97,10 +95,10 @@
       "owner": "架构组",
       "tier": 3,
       "mode": "managed",
-      "cwd": "/Users/zhua/workSpace/projects/lingua-ops/services",
-      "command": "/Users/zhua/workSpace/projects/waiyu-baodian/.voice-venv/bin/python",
+      "cwd": "../services",
+      "command": "../../waiyu-baodian/.voice-venv/bin/python",
       "args": [
-        "/Users/zhua/workSpace/projects/lingua-ops/services/edge-neural-tts.py",
+        "edge-neural-tts.py",
         "--port",
         "8109"
       ],
@@ -110,7 +108,7 @@
       },
       "port": 8109,
       "healthPath": "/health",
-      "repoUrl": "/Users/zhua/workSpace/projects/lingua-ops",
+      "repoUrl": "..",
       "branch": "main",
       "version": "v7.3.1",
       "prevVersion": "v7.3.1",
