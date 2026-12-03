@@ -24,7 +24,7 @@
 | ID | 任务 | 负责人（工具） | 状态 | 验收标准 | 产出位置 | 依赖 |
 |---|---|---|---|---|---|---|
 | R-005 | 服务台一键全部启动 / 全部停止 | Trae | 已验收 | 新增 POST /api/services/start-all 与 stop-all，返回逐服务结果（started/stopped/skipped/failed）；managed 服务按依赖序启动、逆序停止；observed 服务跳过不报错；单服务启停回归正常；前端服务页提供「全部启动 / 全部停止」按钮；go test 全绿；curl 实测通过 | `feat/R-005-batch-start-stop` @ `d48ce12`（已合入 main） | — |
-| R-006 | 模型池模块 P0：internal/pool（store/crypto/scheduler/api）+ 池管理页 + 从 waiyu-baodian 迁移线路与资源包 | Trae | 待认领 | ①治理台面板可见 7 条线路 + 4 个资源包，数据与 waiyu-baodian .data/app.db 一致（迁移脚本 Key 重加密，明文不落盘）；②curl 实测 dispatch 返回正确排序（14 天内到期且有余量的包优先）；③停线规则与余量分摊对拍 TS 输出一致；④治理台重启后状态保持；⑤go test 全绿 | `feat/R-006-pool-governance` | SPEC：waiyu-baodian `docs/POOL-GOVERNANCE-DESIGN.md`（D-005） |
+| R-006 | 模型池模块 P0：internal/pool（store/crypto/scheduler/api）+ 池管理页 + 从 waiyu-baodian 迁移线路与资源包 | Trae | 待验收 | ①治理台面板可见 7 条线路 + 4 个资源包，数据与 waiyu-baodian .data/app.db 一致（迁移脚本 Key 重加密，明文不落盘）；②curl 实测 dispatch 返回正确排序（14 天内到期且有余量的包优先）；③停线规则与余量分摊对拍 TS 输出一致；④治理台重启后状态保持；⑤go test 全绿 | `feat/R-006-pool-governance` @ `7ac6c57`；迁移脚本 waiyu-baodian `feat/R-006-pool-migrate` @ `4d0d088` | SPEC：waiyu-baodian `docs/POOL-GOVERNANCE-DESIGN.md`（D-005） |
 
 ---
 
