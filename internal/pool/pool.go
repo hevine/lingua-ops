@@ -136,6 +136,7 @@ var validModalities = map[string]bool{
 
 var validUnits = map[string]bool{
 	"token": true, "char": true, "second": true, "minute": true, "image": true, "request": true,
+	"credit": true, // 平台积分（如腾讯 tokenHub 的 3D 积分包），只观测不扣减
 }
 
 // ProtocolOpenAI-compatible platforms speak /chat/completions; ark adds its own
@@ -970,7 +971,7 @@ func (m *Module) buildPack(input PackInput) (Pack, error) {
 		input.Unit = "token"
 	}
 	if !validUnits[input.Unit] {
-		return Pack{}, apperr.Invalid("invalid_pack", "unit 只支持 token/char/second/minute/image/request")
+		return Pack{}, apperr.Invalid("invalid_pack", "unit 只支持 token/char/second/minute/image/request/credit")
 	}
 	if input.Modality == "" {
 		input.Modality = ModalityLLM
@@ -1039,7 +1040,7 @@ func (m *Module) PatchPack(id string, patch PackPatch) error {
 			}
 			if patch.Unit != "" {
 				if !validUnits[patch.Unit] {
-					return apperr.Invalid("invalid_pack", "unit 只支持 token/char/second/minute/image/request")
+					return apperr.Invalid("invalid_pack", "unit 只支持 token/char/second/minute/image/request/credit")
 				}
 				pack.Unit = patch.Unit
 			}

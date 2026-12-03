@@ -50,10 +50,11 @@ const UNIT_OPTIONS = [
   { value: 'minute', label: '分钟（观测）' },
   { value: 'image', label: '张·图像（观测）' },
   { value: 'request', label: '次（观测）' },
+  { value: 'credit', label: '积分（观测）' },
 ]
 
 const UNIT_LABEL: Record<string, string> = {
-  token: 'token', char: '字符', second: '秒', minute: '分钟', image: '张', request: '次',
+  token: 'token', char: '字符', second: '秒', minute: '分钟', image: '张', request: '次', credit: '积分',
 }
 
 const fmtTokens = (n: number) => n.toLocaleString('en-US')
