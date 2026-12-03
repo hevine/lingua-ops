@@ -72,3 +72,12 @@
 - 理由：只有平台自己拉起的进程，启停语义才可靠；认领机制会让 PID、进程组、日志归集全部失真
 - 代价：手动启动的实例必须先停掉才能被平台接管
 - 影响面：`internal/collector/`（状态判定语义）、运维流程
+
+### D-005 新增模型池模块：数据权威与调度算法落治理台，协同模式接入（不做热路径代理）
+- 日期：2026-12-03
+- 状态：生效
+- 背景：模型池（线路/Key 轮换/资源包）现内嵌于 waiyu-baodian（TS），languageTV 也要用，用户要求收敛到治理台统一维护并增加 token 观测（ECharts）。治理台是 Go 零第三方依赖，调用方是 TS——只能走服务边界
+- 决策：新增 `internal/pool` 模块（线路/资源包/项目注册存 `data/pool/pool-state.json` 原子替换，用量逐笔进 `usage.jsonl` 追加 + 内存日聚合）；对外三个 API：`GET /api/pool/dispatch`（发有序候选租约）/ `POST /api/pool/usage` / `POST /api/pool/failure`（触发冷却）；面板新增池管理页 + ECharts 观测页。**不做 OpenAI 兼容反代**：调用热路径（SSE/重试/能力匹配）留在各项目 TS 内，治理台故障只影响「换线」，应用回落本地缓存/本地池。Key 用 Go 标准库 AES-GCM 加密，主密钥来自治理台 env。资源包带 provider 维度；usage 带 project/kind 维度
+- 理由：TS 调用环细节（SSE 透传、max_tokens 截断加预算重试、超时语义）已踩平，Go 重建风险高且治理台成单点；JSON 落地与本项目现有风格一致（releases.json 原子替换 / events.jsonl 追加），池数据量小，不引入 SQL 依赖
+- 代价：统计靠上报（对账脚本兜底）；TS→Go 需移植对齐五个算法（调度排序/停线规则/余量分摊/冷却/能力画像），逐项对拍验收；Key 明文出现在回环响应体（治理台仅监听 127.0.0.1 + 项目 Bearer）
+- 影响面：`internal/pool/`（新增）、`internal/api/`、`web/src/pages/`；完整 SPEC 见 waiyu-baodian `docs/POOL-GOVERNANCE-DESIGN.md`（分期 P0–P3 与验收标准）
