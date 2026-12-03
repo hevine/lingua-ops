@@ -20,6 +20,7 @@ import (
 	"github.com/pcxx/lingua-ops/internal/core"
 	"github.com/pcxx/lingua-ops/internal/domain"
 	"github.com/pcxx/lingua-ops/internal/httpx"
+	"github.com/pcxx/lingua-ops/internal/pool"
 	"github.com/pcxx/lingua-ops/internal/sse"
 	"github.com/pcxx/lingua-ops/internal/store"
 	"github.com/pcxx/lingua-ops/internal/supervisor"
@@ -93,6 +94,22 @@ func run() error {
 	col = collector.New(st, hub, sup, cfg)
 	mgr := core.New(st, col, sup, hub, cfg)
 
+	// Model pool: data authority + scheduler for the shared line/pack pool.
+	poolMod, err := pool.New(cfg)
+	if err != nil {
+		return err
+	}
+	poolAPI := pool.NewAPI(poolMod, cfg.APIToken, logger)
+	poolAPI.SetEventSink(func(eventType, severity, message string) {
+		evt := domain.Event{
+			ID: fmt.Sprintf("evt-%d-pool", time.Now().UnixNano()),
+			Type: eventType, Severity: severity,
+			Message: message, At: time.Now(),
+		}
+		st.AppendEvent(evt)
+		hub.Broadcast(sse.Message{Type: "event", Data: evt})
+	})
+
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go col.Run(ctx)
@@ -107,8 +124,16 @@ func run() error {
 		httpx.WithAuth(cfg.APIToken),
 		httpx.WithRateLimit(60, 120),
 	)
+	poolHandler := httpx.Chain(poolAPI,
+		httpx.WithRecovery(logger),
+		httpx.WithRequestID,
+		httpx.WithLogging(logger),
+		httpx.WithSecurityHeaders,
+		httpx.WithCORS(cfg.CORSOrigins),
+	)
 
 	mux := http.NewServeMux()
+	mux.Handle("/api/pool/", poolHandler)
 	mux.Handle("/api/", handler)
 	mux.Handle("/", webui.Handler())
 

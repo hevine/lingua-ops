@@ -32,6 +32,9 @@ type Config struct {
 	// CadvisorMatch maps a service ID onto a cAdvisor container name or label.
 	CadvisorMatch map[string]string
 	CgroupRoot    string
+	// PoolMasterKey seals model-pool API keys (AES-256-GCM). Empty → the pool
+	// module generates and keeps one at <DataDir>/pool/.masterkey (0600).
+	PoolMasterKey string
 }
 
 func Load() (Config, error) {
@@ -53,6 +56,7 @@ func Load() (Config, error) {
 		CadvisorTimeout:  envDuration("APP_CADVISOR_TIMEOUT", 2*time.Second),
 		CadvisorMatch:    match,
 		CgroupRoot:       env("APP_CGROUP_ROOT", "/sys/fs/cgroup"),
+		PoolMasterKey:    env("APP_POOL_MASTER_KEY", ""),
 	}
 
 	var problems []string

@@ -54,6 +54,26 @@ git worktree add ../proj-qoder -b refactor/T-002-export-layer
 
 ---
 
+### [R-006] 模型池 P0：治理台收编线路/资源包 + 迁移完成
+- 状态：已交付（待验收）
+- 上游：用户（SPEC：waiyu-baodian `docs/POOL-GOVERNANCE-DESIGN.md`，D-005）→ 下游：Trae（已完成）；P1 接入仍归 Trae
+- 分支 / 工作区：lingua-ops `feat/R-006-pool-governance` @ `489623f`（Go 侧）+ `7ac6c57`（面板）；waiyu-baodian `feat/R-006-pool-migrate` @ `4d0d088`（迁移脚本）
+- 契约
+  - 范围：internal/pool 数据权威（pool-state.json + usage-日期.jsonl）、调度算法 TS→Go 1:1 移植、/api/pool/* 三类端点、面板池管理页、baodian 7 线路+4 资源包迁移
+  - 边界：不做热路径代理（B 协同）；ECharts 观测页后置 P2；baodian 接入（poolRemote.ts）是 P1
+  - 接口：`GET /api/pool/dispatch?project=&profile=&exclude=`（项目 Bearer）/ `POST /api/pool/usage` / `POST /api/pool/failure`；面板 CRUD 走控制台 APIToken；profile ∈ balanced/interactive/long-output/deep/vision
+  - 验收标准：TASKS.md R-006 五条，全部已验证（见证据）
+- 交付物
+  - 改动文件：lingua-ops `internal/pool/`（6 文件）+ `internal/config/config.go` + `cmd/lingua-ops/main.go` + `.env.example` + web 面板 5 文件；waiyu-baodian `scripts/migratePoolToGovernance.ts`
+  - 证据：①面板 7+4 可见（浏览器 4/4 PASS，截图 model_pool_full.jpg）；②dispatch 紧急包优先（12-05 到期三条包覆盖线路排最前，与 TS poolCandidates 同序逐字一致）；③余量分摊/停线/冷却/画像 11 项 Go 单测全绿 + usage 上报后礼包 5,000,000→4,988,000、failure 429→exhausted 冷却到本地午夜；④SIGTERM 重启后 exhausted 状态/余量/令牌保持；⑤make test（vet+test）全绿
+- 备注（坑、待确认项）：
+  - 主密钥自动生成在 `data/pool/.masterkey`（0600，gitignore 内）；如需换 env 管理，配 `APP_POOL_MASTER_KEY` 后重新执行迁移脚本
+  - 项目令牌已打印一次并存入 waiyu-baodian `.env`（POOL_REMOTE_TOKEN，未提交 git）；P1 的 poolRemote.ts 直接读取
+  - 验收中的 usage/failure 测试上报已清理（usage.jsonl 删除、迁移脚本重跑还原计数），线上当前为纯净初始态
+  - 4399 的 waiyu-api 已按 D-004 由平台 supervisor 接管（原手动实例已停）；languageTV / edge-tts 重启后用 API 重新拉起，autostart 仍为 false
+
+---
+
 ### [R-005] 治理台一键全部启动 / 一键全部停止
 - 状态：已交付（待验收）
 - 上游：用户 → 下游：Trae（已完成）

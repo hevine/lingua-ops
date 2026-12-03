@@ -16,11 +16,13 @@ import Logs from './pages/Logs'
 import Releases from './pages/Releases'
 import Events from './pages/Events'
 import Settings from './pages/Settings'
+import Pool from './pages/Pool'
 
 const NAV = [
   { to: '/', label: '总览', icon: 'overview', end: true },
   { to: '/services', label: '服务清单', icon: 'server' },
   { to: '/topology', label: '依赖拓扑', icon: 'topology' },
+  { to: '/pool', label: '模型池', icon: 'pool' },
   { to: '/logs', label: '日志中心', icon: 'logs' },
   { to: '/releases', label: '发布流水', icon: 'releases' },
   { to: '/events', label: '事件与告警', icon: 'events' },
@@ -31,6 +33,7 @@ const TITLES: Record<string, { title: string; sub: string }> = {
   '/': { title: '服务总览', sub: '外语学习宝典 · 全链路运行态势' },
   '/services': { title: '服务清单', sub: '后台业务、模型推理与语音识别服务统一纳管' },
   '/topology': { title: '依赖拓扑', sub: '调用关系、故障影响面与启动顺序推导' },
+  '/pool': { title: '模型池', sub: '线路与资源包的唯一维护入口，各项目共用同一个池' },
   '/logs': { title: '日志中心', sub: '按服务与日期检索，支持级别与关键字过滤' },
   '/releases': { title: '发布流水', sub: '从构建到健康校验的完整交付轨迹' },
   '/events': { title: '事件与告警', sub: '审计事件、异常规则与恢复记录' },
@@ -154,6 +157,7 @@ export default function App() {
             <Route path="/" element={<Overview />} />
             <Route path="/services" element={<Services />} />
             <Route path="/topology" element={<TopologyPage />} />
+            <Route path="/pool" element={<Pool />} />
             <Route path="/logs" element={<Logs />} />
             <Route path="/releases" element={<Releases />} />
             <Route path="/events" element={<Events />} />
