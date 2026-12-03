@@ -90,7 +90,7 @@ func run() error {
 		},
 	})
 
-	col = collector.New(st, hub, sup, cfg.MetricsInterval)
+	col = collector.New(st, hub, sup, cfg)
 	mgr := core.New(st, col, sup, hub, cfg)
 
 	ctx, cancel := context.WithCancel(context.Background())

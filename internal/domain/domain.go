@@ -62,17 +62,24 @@ type Service struct {
 	Env         map[string]string `json:"env,omitempty"`
 	Port        int               `json:"port,omitempty"`
 	HealthPath  string            `json:"healthPath,omitempty"`
-	PID         int               `json:"pid,omitempty"`
-	LogPath     string            `json:"logPath,omitempty"`
-	RepoURL     string            `json:"repoUrl,omitempty"`
-	Branch      string            `json:"branch,omitempty"`
-	Version     string            `json:"version"`
-	PrevVersion string            `json:"prevVersion,omitempty"`
-	DependsOn   []string          `json:"dependsOn"`
-	Tags        []string          `json:"tags,omitempty"`
-	AutoStart   bool              `json:"autoStart"`
-	CreatedAt   time.Time         `json:"createdAt"`
-	UpdatedAt   time.Time         `json:"updatedAt"`
+	// HealthHost lets a service be probed through its DNS name instead of
+	// 127.0.0.1, which is meaningless once the workload runs in a pod.
+	HealthHost string `json:"healthHost,omitempty"`
+	// Container maps the service onto a cAdvisor container name/alias/label.
+	Container string `json:"container,omitempty"`
+	// LogSource is file|stdout; empty keeps the current auto detection.
+	LogSource   string    `json:"logSource,omitempty"`
+	PID         int       `json:"pid,omitempty"`
+	LogPath     string    `json:"logPath,omitempty"`
+	RepoURL     string    `json:"repoUrl,omitempty"`
+	Branch      string    `json:"branch,omitempty"`
+	Version     string    `json:"version"`
+	PrevVersion string    `json:"prevVersion,omitempty"`
+	DependsOn   []string  `json:"dependsOn"`
+	Tags        []string  `json:"tags,omitempty"`
+	AutoStart   bool      `json:"autoStart"`
+	CreatedAt   time.Time `json:"createdAt"`
+	UpdatedAt   time.Time `json:"updatedAt"`
 }
 
 // Health is the result of the last active probe (or simulated probe).
@@ -96,9 +103,27 @@ type Runtime struct {
 	Threads    int        `json:"threads"`
 	Restarts   int        `json:"restarts"`
 	Health     Health     `json:"health"`
-	DataSource string     `json:"dataSource"` // process | probe | sim
-	LastError  string     `json:"lastError,omitempty"`
-	UpdatedAt  time.Time  `json:"updatedAt"`
+	// DataSource names where the process numbers came from:
+	// process | procfs | cgroup | cadvisor | probe | sim | unavailable.
+	DataSource string    `json:"dataSource"`
+	LastError  string    `json:"lastError,omitempty"`
+	UpdatedAt  time.Time `json:"updatedAt"`
+}
+
+// ProcessMetrics is one service sample returned by a metrics.ServiceProvider.
+// CPU is scaled so 100 means one full core, matching the ps convention.
+type ProcessMetrics struct {
+	PID           int       `json:"pid"`
+	CPU           float64   `json:"cpu"`
+	MemBytes      int64     `json:"memBytes"`
+	Threads       int       `json:"threads"`
+	StartedAt     time.Time `json:"startedAt,omitempty"`
+	MemLimitBytes int64     `json:"memLimitBytes,omitempty"`
+	Source        string    `json:"source"`
+	// Warming marks a counter that has only been read once; the caller must
+	// skip this tick instead of writing a zero into the history.
+	Warming bool   `json:"warming,omitempty"`
+	Error   string `json:"error,omitempty"`
 }
 
 // ServiceView is the API shape: static definition + live runtime + topology hints.
@@ -117,6 +142,9 @@ type MetricSample struct {
 	Threads   int     `json:"threads"`
 	LatencyMs int     `json:"latencyMs,omitempty"`
 	Status    Status  `json:"status"`
+	// Source records the provider that produced the point. Historical rows
+	// written before providers existed omit it and are read as "host".
+	Source string `json:"source,omitempty"`
 }
 
 // Severity levels for alerts and events.
@@ -221,26 +249,50 @@ type Counts struct {
 	Demo     int `json:"demo"`
 }
 
-// Resources is host-level pressure.
+// Resources is the resource pressure of the instance being observed. On a
+// laptop that is the host; inside a container it is the cgroup view.
 type Resources struct {
-	CPUPercent      float64 `json:"cpuPercent"`
-	Load1           float64 `json:"load1"`
+	CPUPercent float64 `json:"cpuPercent"`
+	Load1      float64 `json:"load1"`
+	// MemUsedBytes / MemTotalBytes keep their old names for API compatibility.
+	// MemTotalBytes is now the instance's usable cap (cgroup limit), not always
+	// the physical RAM of the machine.
 	MemUsedBytes    int64   `json:"memUsedBytes"`
 	MemTotalBytes   int64   `json:"memTotalBytes"`
 	DiskUsedPercent float64 `json:"diskUsedPercent"`
-	CPUCores        int     `json:"cpuCores"`
+	// CPUCores is the number of cores this instance may use.
+	CPUCores int `json:"cpuCores"`
+	// MemLimitBytes is the cgroup memory limit; 0 means unlimited.
+	MemLimitBytes int64 `json:"memLimitBytes,omitempty"`
+	// CPUQuotaCores is the exact quota (e.g. 0.5); 0 means no quota.
+	CPUQuotaCores float64 `json:"cpuQuotaCores,omitempty"`
+	// Scope is host | container | pod.
+	Scope string `json:"scope"`
+}
+
+// SourceMeta describes where a resource snapshot came from and how much it can
+// be trusted. It travels with every tick so the UI can label the numbers
+// instead of silently showing a plausible zero.
+type SourceMeta struct {
+	Kind       string    `json:"kind"`       // cadvisor | cgroup-v2 | cgroup-v1 | host | unavailable
+	Scope      string    `json:"scope"`      // host | container | pod
+	Confidence string    `json:"confidence"` // measured | estimated | stale | none
+	Stale      bool      `json:"stale"`
+	Error      string    `json:"error,omitempty"`
+	SampledAt  time.Time `json:"sampledAt"`
 }
 
 // Overview is the dashboard payload.
 type Overview struct {
-	GeneratedAt   time.Time     `json:"generatedAt"`
-	Counts        Counts        `json:"counts"`
-	Resources     Resources     `json:"resources"`
-	ServiceCPU    float64       `json:"serviceCpu"`
-	ServiceMem    int64         `json:"serviceMem"`
-	Alerts        []Alert       `json:"alerts"`
-	Events        []Event       `json:"events"`
-	ActiveRelease int           `json:"activeRelease"`
-	Uptime        int64         `json:"uptimeSec"`
-	Host          string        `json:"host"`
+	GeneratedAt   time.Time  `json:"generatedAt"`
+	Counts        Counts     `json:"counts"`
+	Resources     Resources  `json:"resources"`
+	SourceMeta    SourceMeta `json:"sourceMeta"`
+	ServiceCPU    float64    `json:"serviceCpu"`
+	ServiceMem    int64      `json:"serviceMem"`
+	Alerts        []Alert    `json:"alerts"`
+	Events        []Event    `json:"events"`
+	ActiveRelease int        `json:"activeRelease"`
+	Uptime        int64      `json:"uptimeSec"`
+	Host          string     `json:"host"`
 }

@@ -60,10 +60,10 @@ func (a *API) Routes() http.Handler {
 
 func (a *API) health(w http.ResponseWriter, r *http.Request) {
 	httpx.OK(w, map[string]any{
-		"status":   "ok",
-		"env":      a.cfg.Env,
-		"now":      time.Now(),
-		"clients":  a.hub.Clients(),
+		"status":  "ok",
+		"env":     a.cfg.Env,
+		"now":     time.Now(),
+		"clients": a.hub.Clients(),
 	})
 }
 
@@ -78,15 +78,22 @@ func (a *API) ready(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) meta(w http.ResponseWriter, r *http.Request) {
+	hostProvider, serviceProvider := a.core.MetricsProviders()
 	httpx.OK(w, map[string]any{
-		"env":         a.cfg.Env,
-		"registry":    a.cfg.RegistryPath,
-		"dataDir":     a.cfg.DataDir,
-		"intervalSec": int(a.cfg.MetricsInterval.Seconds()),
-		"readOnly":    a.cfg.ReadOnly,
-		"synthetic":   a.cfg.AllowSynthetic,
-		"retention":   a.cfg.LogRetentionDays,
-		"authRequired": a.cfg.APIToken != "",
+		"env":             a.cfg.Env,
+		"registry":        a.cfg.RegistryPath,
+		"dataDir":         a.cfg.DataDir,
+		"intervalSec":     int(a.cfg.MetricsInterval.Seconds()),
+		"readOnly":        a.cfg.ReadOnly,
+		"synthetic":       a.cfg.AllowSynthetic,
+		"retention":       a.cfg.LogRetentionDays,
+		"authRequired":    a.cfg.APIToken != "",
+		"metricsSource":   a.cfg.MetricsSource,
+		"hostProvider":    hostProvider,
+		"serviceProvider": serviceProvider,
+		"cgroupRoot":      a.cfg.CgroupRoot,
+		"cadvisorUrl":     a.cfg.CadvisorURL,
+		"sourceMeta":      a.core.SourceMeta(),
 	})
 }
 
@@ -132,27 +139,30 @@ func (a *API) createService(w http.ResponseWriter, r *http.Request) {
 }
 
 type servicePatch struct {
-	Name        *string    `json:"name"`
-	Kind        *string    `json:"kind"`
-	Group       *string    `json:"group"`
-	Description *string    `json:"description"`
-	Owner       *string    `json:"owner"`
-	Tier        *int       `json:"tier"`
-	Mode        *string    `json:"mode"`
-	Cwd         *string    `json:"cwd"`
-	Command     *string    `json:"command"`
-	Args        *[]string  `json:"args"`
+	Name        *string            `json:"name"`
+	Kind        *string            `json:"kind"`
+	Group       *string            `json:"group"`
+	Description *string            `json:"description"`
+	Owner       *string            `json:"owner"`
+	Tier        *int               `json:"tier"`
+	Mode        *string            `json:"mode"`
+	Cwd         *string            `json:"cwd"`
+	Command     *string            `json:"command"`
+	Args        *[]string          `json:"args"`
 	Env         *map[string]string `json:"env"`
-	Port        *int       `json:"port"`
-	HealthPath  *string    `json:"healthPath"`
-	PID         *int       `json:"pid"`
-	LogPath     *string    `json:"logPath"`
-	RepoURL     *string    `json:"repoUrl"`
-	Branch      *string    `json:"branch"`
-	Version     *string    `json:"version"`
-	DependsOn   *[]string  `json:"dependsOn"`
-	Tags        *[]string  `json:"tags"`
-	AutoStart   *bool      `json:"autoStart"`
+	Port        *int               `json:"port"`
+	HealthPath  *string            `json:"healthPath"`
+	HealthHost  *string            `json:"healthHost"`
+	Container   *string            `json:"container"`
+	LogSource   *string            `json:"logSource"`
+	PID         *int               `json:"pid"`
+	LogPath     *string            `json:"logPath"`
+	RepoURL     *string            `json:"repoUrl"`
+	Branch      *string            `json:"branch"`
+	Version     *string            `json:"version"`
+	DependsOn   *[]string          `json:"dependsOn"`
+	Tags        *[]string          `json:"tags"`
+	AutoStart   *bool              `json:"autoStart"`
 }
 
 func (a *API) patchService(w http.ResponseWriter, r *http.Request) {
@@ -200,6 +210,15 @@ func (a *API) patchService(w http.ResponseWriter, r *http.Request) {
 		}
 		if patch.HealthPath != nil {
 			s.HealthPath = *patch.HealthPath
+		}
+		if patch.HealthHost != nil {
+			s.HealthHost = *patch.HealthHost
+		}
+		if patch.Container != nil {
+			s.Container = *patch.Container
+		}
+		if patch.LogSource != nil {
+			s.LogSource = *patch.LogSource
 		}
 		if patch.PID != nil {
 			s.PID = *patch.PID
@@ -434,6 +453,7 @@ func downsample(samples []domain.MetricSample, maxPoints int) []domain.MetricSam
 			Threads:   threads / n,
 			LatencyMs: latency / n,
 			Status:    samples[end-1].Status,
+			Source:    samples[end-1].Source,
 		})
 	}
 	return out

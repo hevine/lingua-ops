@@ -33,14 +33,14 @@ func New(st *store.Store, col *collector.Collector, sup *supervisor.Manager, hub
 
 // Detail is the payload of the service drawer.
 type Detail struct {
-	Service     domain.ServiceView `json:"service"`
+	Service     domain.ServiceView    `json:"service"`
 	Metrics     []domain.MetricSample `json:"metrics"`
-	Alerts      []domain.Alert     `json:"alerts"`
-	Events      []domain.Event     `json:"events"`
-	Releases    []domain.Release   `json:"releases"`
-	LogsPreview []domain.LogLine   `json:"logsPreview"`
-	LogSource   string             `json:"logSource"`
-	Impact      []domain.Service   `json:"impact"`
+	Alerts      []domain.Alert        `json:"alerts"`
+	Events      []domain.Event        `json:"events"`
+	Releases    []domain.Release      `json:"releases"`
+	LogsPreview []domain.LogLine      `json:"logsPreview"`
+	LogSource   string                `json:"logSource"`
+	Impact      []domain.Service      `json:"impact"`
 }
 
 func (m *Manager) Services() []domain.ServiceView {
@@ -158,6 +158,7 @@ func (m *Manager) Overview() domain.Overview {
 		GeneratedAt:   time.Now(),
 		Counts:        tick.Counts,
 		Resources:     tick.Resources,
+		SourceMeta:    tick.SourceMeta,
 		ServiceCPU:    tick.ServiceCPU,
 		ServiceMem:    tick.ServiceMem,
 		Alerts:        alerts,
@@ -166,6 +167,16 @@ func (m *Manager) Overview() domain.Overview {
 		Uptime:        int64(time.Since(m.col.StartedAt()).Seconds()),
 		Host:          host,
 	}
+}
+
+// SourceMeta reports where the current resource numbers come from.
+func (m *Manager) SourceMeta() domain.SourceMeta {
+	return m.col.SourceMeta()
+}
+
+// MetricsProviders exposes the resolved provider names for /api/meta.
+func (m *Manager) MetricsProviders() (string, string) {
+	return m.col.Providers()
 }
 
 func (m *Manager) Metrics(id string, window time.Duration) ([]domain.MetricSample, error) {

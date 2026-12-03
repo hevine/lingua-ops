@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { FilterChips } from '@waiyubaodian/ui-kit'
 import { useLive } from '../hooks/useLive'
 import { relative, severityLabel, SEVERITY_COLOR } from '../lib/format'
 import { Panel, SectionHead } from '../components/Glass'
@@ -39,13 +40,13 @@ export default function Events() {
           title="事件时间线"
           sub={`${filtered.length} 条记录`}
           right={
-            <div className="row" style={{ gap: 4 }}>
-              {FILTERS.map((f) => (
-                <button key={f.key} className={`chip filter ${filter === f.key ? 'on' : ''}`} onClick={() => setFilter(f.key)}>
-                  {f.label}
-                </button>
-              ))}
-            </div>
+            <FilterChips
+              size="sm"
+              ariaLabel="事件级别"
+              value={filter}
+              onChange={setFilter}
+              options={FILTERS.map((f) => ({ value: f.key, label: f.label }))}
+            />
           }
         />
 

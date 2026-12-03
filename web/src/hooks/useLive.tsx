@@ -93,6 +93,7 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
           ...prev,
           counts: tick.counts,
           resources: tick.resources,
+          sourceMeta: tick.sourceMeta ?? prev.sourceMeta,
           serviceCpu: tick.serviceCpu,
           serviceMem: tick.serviceMem,
           alerts: tick.alerts ?? [],

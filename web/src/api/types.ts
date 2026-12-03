@@ -22,7 +22,7 @@ export interface Runtime {
   threads: number
   restarts: number
   health: Health
-  dataSource: 'process' | 'probe' | 'sim' | string
+  dataSource: 'process' | 'probe' | 'sim' | 'cgroup' | 'cadvisor' | 'procfs' | 'unavailable' | string
   lastError?: string
   updatedAt: string
 }
@@ -42,6 +42,9 @@ export interface Service {
   env?: Record<string, string>
   port?: number
   healthPath?: string
+  healthHost?: string
+  container?: string
+  logSource?: 'file' | 'stdout' | string
   pid?: number
   logPath?: string
   repoUrl?: string
@@ -68,6 +71,7 @@ export interface Sample {
   threads: number
   latencyMs?: number
   status: Status
+  source?: string
 }
 
 export interface Alert {
@@ -133,15 +137,32 @@ export interface Resources {
   cpuPercent: number
   load1: number
   memUsedBytes: number
+  /** Instance usable memory cap (cgroup limit when containerised). */
   memTotalBytes: number
   diskUsedPercent: number
+  /** Cores this instance may use, not the host core count. */
   cpuCores: number
+  /** Cgroup memory limit; 0 means unlimited. */
+  memLimitBytes?: number
+  /** Exact CPU quota (e.g. 0.5); 0 means no quota. */
+  cpuQuotaCores?: number
+  scope: 'host' | 'container' | 'pod' | string
+}
+
+export interface SourceMeta {
+  kind: 'cadvisor' | 'cgroup-v2' | 'cgroup-v1' | 'host' | 'unavailable' | string
+  scope: 'host' | 'container' | 'pod' | 'unknown' | string
+  confidence: 'measured' | 'estimated' | 'stale' | 'none' | string
+  stale: boolean
+  error?: string
+  sampledAt: string
 }
 
 export interface Overview {
   generatedAt: string
   counts: Counts
   resources: Resources
+  sourceMeta: SourceMeta
   serviceCpu: number
   serviceMem: number
   alerts: Alert[]
@@ -156,6 +177,7 @@ export interface Tick {
   services: Runtime[]
   counts: Counts
   resources: Resources
+  sourceMeta: SourceMeta
   serviceCpu: number
   serviceMem: number
   alerts: Alert[]
@@ -211,6 +233,12 @@ export interface Meta {
   synthetic: boolean
   retention: number
   authRequired: boolean
+  metricsSource?: string
+  hostProvider?: string
+  serviceProvider?: string
+  cgroupRoot?: string
+  cadvisorUrl?: string
+  sourceMeta?: SourceMeta
 }
 
 export interface LogsResponse {

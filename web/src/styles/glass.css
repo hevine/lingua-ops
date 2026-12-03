@@ -316,10 +316,6 @@ html[data-mode="dark"] .glass.glare:hover::after { opacity: 0.35; }
 }
 .chip .kdot { width: 6px; height: 6px; border-radius: 2px; }
 .chip.outline { background: transparent; border: 1px solid var(--line-strong); }
-.chip.filter { height: 29px; padding: 0 12px; border-radius: 10px; cursor: pointer; font-size: 12px; font-weight: 540; transition: all 200ms var(--ease-out); }
-.chip.filter:hover { background: var(--hover-lift); }
-.chip.filter.on { background: var(--ink); color: var(--bg-0); }
-html[data-mode="dark"] .chip.filter.on { background: var(--ink); color: #0a0d14; }
 
 .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
 .dot.running { background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 16%, transparent); }
@@ -552,7 +548,10 @@ html[data-mode="dark"] .drawer {
 ::-webkit-scrollbar-thumb:hover { background: var(--ink-4); background-clip: content-box; }
 ::-webkit-scrollbar-track { background: transparent; }
 
+/* 键盘焦点环只给可点元素；输入类控件的焦点态由 UI Kit 玻璃外壳的
+   focus-within 光环表达，再叠一圈矩形 outline 就会变成突兀的蓝框。 */
 :focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: 2px; }
+:is(.ui-input, .ui-textarea, .ui-select-trigger, .select-field, .field input, .field select):focus-visible { outline: none; }
 
 @media (max-width: 1180px) {
   .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }

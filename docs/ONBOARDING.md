@@ -2,7 +2,7 @@
 
 > **给谁看**：把本文件整份复制到某个对接任务里，按「第 4 节」逐条执行即可；不需要读完整份。
 > **平台**：LinguaOps 服务治理台 · 单二进制 Go + React
-> **仓库**：`/Users/zhua/WorkBuddy/2026-11-22-18-07-57/lingua-ops`
+> **仓库**：`/Users/zhua/workSpace/projects/lingua-ops`
 > **默认地址**：`http://127.0.0.1:8787`（API 前缀 `/api`）
 > **版本**：2026-11-22 · 已按当前代码逐字段核对，并经真实本地服务演练验证（见第 10 节）
 
@@ -34,7 +34,7 @@ curl -s $BASE/api/services/<你的服务id>/detail             # 看结果
 ### 1.1 启动
 
 ```bash
-cd /Users/zhua/WorkBuddy/2026-11-22-18-07-57/lingua-ops
+cd /Users/zhua/workSpace/projects/lingua-ops
 . scripts/goenv.sh                    # 本机无系统 Go，工具链在 .tools/
 make build                          # 前端 + Go 单二进制
 APP_ENV=dev APP_ADDR=:8787 APP_ALLOW_SYNTHETIC=1 ./bin/lingua-ops
@@ -272,9 +272,9 @@ curl -s "$BASE/api/events?limit=10"
 | --- | --- | --- | --- | --- | --- | --- |
 | `probe-observed` | observed | 19101 | 演练 · `/tmp/lingua-probe` | 架构组 | ✅ 见第 10 节 | 已删除，仅作演练 |
 | `probe-managed` | managed | 19102 | 演练 · `/tmp/lingua-probe` | 架构组 | ✅ 见第 10 节 | 已删除，仅作演练 |
-| `waiyu-api` | managed | 4399 | 外语学习宝典 · `/Users/zhua/WorkBuddy/2026-11-04-12-41-53/waiyu-baodian` | 待填 | ✅ 2026-11-22 | `running` / health ok / pid=端口反查+平台fork / `dataSource=process` / `logSource=captured`；日志面板 `data.lines`；cpu/mem=0 为沙箱禁 ps 预期（7.3）；`dependsOn=[local-asr]` |
+| `waiyu-api` | managed | 4399 | 外语学习宝典 · `/Users/zhua/workSpace/projects/waiyu-baodian` | 待填 | ✅ 2026-11-22 | `running` / health ok / pid=端口反查+平台fork / `dataSource=process` / `logSource=captured`；日志面板 `data.lines`；cpu/mem=0 为沙箱禁 ps 预期（7.3）；`dependsOn=[local-asr]` |
 | `local-asr` | observed | 8108 | 外语学习宝典语音兜底 · `…/waiyu-baodian/local-asr` | 待填 | ✅ 2026-11-22 | `running` / health ok（/health）/ pid=36712 端口反查 / `dataSource=process` / `logSource=file`（logs/asr-local.log，含 FunASR 实时识别日志）；19 个蓝图 demo 已全部清理（先 PATCH 清空 `dependsOn` 再 DELETE，避免 `service_in_use` 依赖锁） |
-| `lingua-ops` | observed | 8787 | 服务治理台自举 · `/Users/zhua/WorkBuddy/2026-11-22-18-07-57/lingua-ops` | 待填 | ✅ 2026-11-22 | `running` / health ok / `dataSource=process` / `logSource=file`（logPath=所在沙箱重定向日志，按日轮换，建议改为稳定路径，见 8.1） |
+| `lingua-ops` | observed | 8787 | 服务治理台自举 · `/Users/zhua/workSpace/projects/lingua-ops` | 待填 | ✅ 2026-11-22 | `running` / health ok / `dataSource=process` / `logSource=file`（logPath=所在沙箱重定向日志，按日轮换，建议改为稳定路径，见 8.1） |
 | `edge-tts` | managed | 8109 | Edge Neural 语音合成 · `…/lingua-ops/services/edge-neural-tts.py`（引擎在 `…/waiyu-baodian/.voice-venv`） | 架构组 | ✅ 见第 11 节 | 一次性子进程 → 常驻 HTTP 封装；`running` / health ok 4ms / pid=69236 平台fork / `uptimeSec` 自记 / `logSource=captured`；真实合成 20016B mp3；发布 5 阶段后真实重启并回滚；`dependsOn=[]`（不制造假依赖，见 11.4） |
 
 ---
@@ -284,7 +284,7 @@ curl -s "$BASE/api/events?limit=10"
 没有真实服务时，可以用仓库自带的探针先验证整条链路：
 
 ```bash
-cd /Users/zhua/WorkBuddy/2026-11-22-18-07-57/lingua-ops
+cd /Users/zhua/workSpace/projects/lingua-ops
 python3 scripts/onboarding-probe.py 19101 /tmp/lingua-probe/service.log &   # 提供 /healthz + 按日日志
 # 然后用第 3.1 节模板把 port 改成 19101 登记，跑第 5 节自检
 ```
@@ -373,13 +373,13 @@ python3 scripts/onboarding-probe.py 19101 /tmp/lingua-probe/service.log &   # �
   "owner": "架构组",
   "tier": 3,
   "mode": "managed",
-  "command": "/Users/zhua/WorkBuddy/2026-11-04-12-41-53/waiyu-baodian/.voice-venv/bin/python",
-  "args": ["/Users/zhua/WorkBuddy/2026-11-22-18-07-57/lingua-ops/services/edge-neural-tts.py", "--port", "8109"],
-  "cwd": "/Users/zhua/WorkBuddy/2026-11-22-18-07-57/lingua-ops/services",
+  "command": "/Users/zhua/workSpace/projects/waiyu-baodian/.voice-venv/bin/python",
+  "args": ["/Users/zhua/workSpace/projects/lingua-ops/services/edge-neural-tts.py", "--port", "8109"],
+  "cwd": "/Users/zhua/workSpace/projects/lingua-ops/services",
   "env": { "PYTHONUNBUFFERED": "1", "TTS_SYNTH_TIMEOUT": "10" },
   "port": 8109,
   "healthPath": "/health",
-  "repoUrl": "/Users/zhua/WorkBuddy/2026-11-22-18-07-57/lingua-ops",
+  "repoUrl": "/Users/zhua/workSpace/projects/lingua-ops",
   "branch": "main",
   "version": "v7.3.1",
   "dependsOn": [],
@@ -395,7 +395,7 @@ python3 scripts/onboarding-probe.py 19101 /tmp/lingua-probe/service.log &   # �
 
 自检（第 5 节同款）：
 ```bash
-VENV=/Users/zhua/WorkBuddy/2026-11-04-12-41-53/waiyu-baodian/.voice-venv/bin/python
+VENV=/Users/zhua/workSpace/projects/waiyu-baodian/.voice-venv/bin/python
 "$VENV" services/edge-neural-tts.py --probe          # edge-tts 7.3.1
 curl -s http://127.0.0.1:8109/health                 # {"status":"ok", ...}
 curl -s http://127.0.0.1:8109/status

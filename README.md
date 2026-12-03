@@ -24,7 +24,7 @@
 - **单进程单二进制**：`go build` 后前端产物通过 `//go:embed` 打进二进制，不需要额外部署静态站点。
 - **实时通道**：采集器每 5s 广播一次 SSE `tick`，前端无需轮询；断线自动重连。
 - **数据落地**：24h 高精度指标在内存环形缓冲，按分钟降采样写入 `data/metrics/<date>.jsonl`；事件 `events.jsonl` 追加写；发布记录 `releases.json` 原子替换。
-- **零第三方依赖**：仅用 Go 标准库 + macOS 自带 `iostat` / `vm_stat` / `df` / `sysctl` 取宿主指标。
+- **零第三方依赖**：仅用 Go 标准库；宿主指标来自 cgroup / cAdvisor，本机开发时退回 macOS 自带 `iostat` / `vm_stat` / `sysctl`。
 
 ## 2. 快速开始
 
@@ -108,23 +108,34 @@ make dev                # Vite :5173，/api 已代理到 8787
 
 ## 4. 指标口径（重要）
 
-| 指标 | 来源 | 说明 |
+采集层是可插拔的：`internal/metrics.Chain` 按 **cAdvisor → cgroup v2 → cgroup v1 → 本机命令** 的顺序探测，探测结果与置信度随每次 `tick` / `/api/overview` 一起下发（`sourceMeta`）。macOS provider 保留，用于本机开发与演示。
+
+| 指标 | 来源（按优先级） | 说明 |
 | --- | --- | --- |
-| 服务 CPU / 内存 / 线程 | `ps -o pcpu,rss,thcount` | 托管与观测模式为实测值，`dataSource=process` |
-| 整机 CPU | `iostat -c 2` 取用户+系统占比 | 后台采样，避免阻塞采集循环 |
-| 整机内存 | `vm_stat` + `hw.memsize` | 扣掉 free/inactive/speculative/purgeable |
-| 磁盘 | `df -k /` | |
-| 健康检查 | `http://127.0.0.1:<port><healthPath>` | 1.5s 超时，≥400 或超时判 fail |
+| 实例 CPU | cAdvisor `cpu.usage.total` → cgroup v2 `cpu.stat.usage_usec` → v1 `cpuacct.usage` → macOS `iostat` | 累计 counter **两次差值** ÷ 墙钟时间 ÷ 可用核数；首次采样只建立基线，标记「预热中」，不写入 0 |
+| 实例可用核数 | `cpu.max` quota/period → `cpuset.cpus.effective` → 宿主核数 | 容器 `--cpus=1` 时显示 1，而不是宿主 8 核；无配额时回落并标注 |
+| 内存上限 | `memory.max` / `memory.limit_in_bytes` | `max` 或 v1 的大哨兵都识别为「无限制」，`memLimitBytes=0` |
+| 内存已用 | cAdvisor `memory.usage` → `memory.current` / `memory.usage_in_bytes` → macOS `vm_stat` | 容器内是实例值，不是宿主全局值 |
+| 磁盘 | `Statfs(APP_DATA_DIR)` | 数据目录所在挂载点，overlayfs 下同样成立 |
+| 系统负载 | `vm.loadavg` / `/proc/loadavg` | 仅 `scope=host` 时展示；容器内是宿主负载，界面隐藏 |
+| 服务 CPU / 内存 / 线程 | `/proc/<pid>`（procfs）→ macOS `ps` | CPU 仍是「100% == 1 核」；procfs 用 utime+stime 差值，`ps` 是进程生命周期均值；macOS `ps` 无线程列，线程数为未知（-1） |
+| 服务内存占用率 | RSS ÷ cgroup limit | **分母不再是宿主物理内存**；无 limit 时不可用（`memPercent=-1`），`memory_pressure` 规则禁用 |
+| 服务运行时长 | `/proc/<pid>/stat` + `/proc/uptime` → `ps etime` | 观测模式重启换 PID 后仍能取到 |
+| 健康检查 | `http://<healthHost>:<port><healthPath>` | `healthHost` 默认 `127.0.0.1`，可填 Pod DNS 名 |
 | demo 服务 | `internal/sim` | 按服务与日期确定生成的负载曲线，界面明确标注「演示」 |
+
+**数据源元信息**：`sourceMeta = {kind, scope, confidence, stale, error, sampledAt}`。`kind` 为 `cadvisor|cgroup-v2|cgroup-v1|host|unavailable`，`confidence` 为 `measured|estimated|stale|none`。任何读取失败都会保留上一次成功值并把 `stale=true`，连续 3 个周期失败或显式指定源不可用时转为 `unavailable`，前端显示「指标不可用」而不是 0%。
+
+**配置**：`APP_METRICS_SOURCE=cadvisor|cgroup|host` 可跳过自动探测（显式指定不会静默降级）；`APP_CADVISOR_URL` / `APP_CADVISOR_TIMEOUT` / `APP_CADVISOR_MATCH` / `APP_CGROUP_ROOT` 见 `.env.example`。`APP_CADVISOR_TIMEOUT` 必须小于采集间隔的一半，否则启动即报错。
 
 demo 数据的两条硬约束，改代码时别破坏：
 
-1. **按宿主缩放**：19 个蓝图服务的基准内存总和远超本机物理内存，所以 `memScale` 会整体缩放到宿主内存的 ~32%。缩放系数烘进 `ProfileForScaled`（基准、方差、配额一起缩），不能在算完样本之后再乘 —— 样本对上一轮做自回归，事后乘会把历史值滚成复利曲线。
+1. **按实例内存上限缩放**：19 个蓝图服务的基准内存总和远超单机预算，所以 `memScale` 会整体缩放到「有效内存上限」（有 cgroup limit 用 limit，否则宿主内存）的 ~32%。缩放系数烘进 `ProfileForScaled`（基准、方差、配额一起缩），不能在算完样本之后再乘 —— 样本对上一轮做自回归，事后乘会把历史值滚成复利曲线。
 2. **配额按实例分布**：每个实例的配额由 `id` 哈希派生（基准的 1.28–1.78 倍），否则同类服务占用率完全相同，内存告警要么全响要么全不响。
 
-回归用例在 `internal/collector/collector_test.go`，覆盖「事故期间内存不越界」与「内存序列必须波动」两条不变量。
+回归用例在 `internal/collector/collector_test.go`（事故内存不越界、内存序列必须波动、`parseETime`）与 `internal/metrics/*_test.go`（counter 差值、v1 哨兵、cAdvisor JSON、降级链）。
 
-每条运行时数据都带 `dataSource`（`process` / `probe` / `sim`），前端据此显示数据来源，不会把模拟值当作生产指标。
+每条运行时数据都带 `dataSource`（`process` / `procfs` / `cgroup` / `cadvisor` / `probe` / `sim` / `unavailable`），前端据此显示数据来源，不会把探测失败或模拟值当作生产指标。
 
 ## 5. 异常规则
 
@@ -176,7 +187,7 @@ data/
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/api/overview` | 汇总：计数、宿主资源、告警、事件 |
+| GET | `/api/overview` | 汇总：计数、实例资源与采集源元信息、告警、事件 |
 | GET | `/api/services` | 服务清单 + 实时运行时 |
 | GET | `/api/services/{id}/detail` | 详情：指标、告警、事件、发布、日志预览、影响面 |
 | POST | `/api/services/{id}/start` \| `stop` \| `restart` | 生命周期操作 |
@@ -201,9 +212,12 @@ data/
 
 ## 11. 已知边界
 
-- 宿主指标绑定 macOS（`iostat` / `vm_stat`）；移植 Linux 只需替换 `internal/sysinfo`；
+- 采集层按 cAdvisor → cgroup v2 → cgroup v1 → 本机命令自动探测；macOS provider 只是其中一档，裸 Linux 无 cgroup 时才会退回 `ps`/`iostat` 那套命令；
+- 服务级指标依赖 PID namespace：跨容器/跨 Pod 时 `lsof` 与 `/proc` 对不上，需给服务配置 `container` 或 `APP_CADVISOR_MATCH`，由 cAdvisor 按容器聚合；cgroup 源目前只提供实例级指标，服务级默认走 procfs；
 - 告警只做面板展示与事件流，尚未接入外部通知（钉钉/企微/邮件）——如需可在 `core.recordEvent` 处加分发；
 - 发布流水当前是内置状态机，未对接真实 CI 系统；
+- 容器内 `managed` 服务的启停仍由本进程 fork，接入 K8s 后应改由编排器托管（第二阶段的只读/委派模式）；
+- 数据源切换前的历史样本没有 `source` 字段（读取时视为 `host`），不做单位换算，避免破坏既有曲线；
 - 初始 `registry.json` 是"外语学习宝典"的架构蓝图，路径与仓库地址为占位，接入真实服务时请替换。
 
 ## 12. 界面与 UI Kit

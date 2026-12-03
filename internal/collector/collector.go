@@ -16,12 +16,13 @@ import (
 	"sync"
 	"time"
 
+	"github.com/pcxx/lingua-ops/internal/config"
 	"github.com/pcxx/lingua-ops/internal/domain"
+	"github.com/pcxx/lingua-ops/internal/metrics"
 	"github.com/pcxx/lingua-ops/internal/sim"
 	"github.com/pcxx/lingua-ops/internal/sse"
 	"github.com/pcxx/lingua-ops/internal/store"
 	"github.com/pcxx/lingua-ops/internal/supervisor"
-	"github.com/pcxx/lingua-ops/internal/sysinfo"
 )
 
 type Tick struct {
@@ -29,6 +30,7 @@ type Tick struct {
 	Services   []domain.Runtime     `json:"services"`
 	Counts     domain.Counts        `json:"counts"`
 	Resources  domain.Resources     `json:"resources"`
+	SourceMeta domain.SourceMeta    `json:"sourceMeta"`
 	ServiceCPU float64              `json:"serviceCpu"`
 	ServiceMem int64                `json:"serviceMem"`
 	Alerts     []domain.Alert       `json:"alerts"`
@@ -45,7 +47,8 @@ type Collector struct {
 	st       *store.Store
 	hub      *sse.Hub
 	sup      *supervisor.Manager
-	sys      *sysinfo.Sampler
+	host     metrics.HostProvider
+	svc      metrics.ServiceProvider
 	interval time.Duration
 
 	mu       sync.RWMutex
@@ -56,6 +59,7 @@ type Collector struct {
 	cpuHigh  map[string]int
 	memHigh  map[string]int
 	lastTick Tick
+	source   domain.SourceMeta
 
 	rndMu    sync.Mutex
 	rnd      *rand.Rand
@@ -72,12 +76,18 @@ type Collector struct {
 	probe     *http.Client
 }
 
-func New(st *store.Store, hub *sse.Hub, sup *supervisor.Manager, interval time.Duration) *Collector {
+func New(st *store.Store, hub *sse.Hub, sup *supervisor.Manager, cfg config.Config) *Collector {
+	interval := cfg.MetricsInterval
+	if interval <= 0 {
+		interval = 5 * time.Second
+	}
+	providers := metrics.Chain(cfg)
 	c := &Collector{
 		st:         st,
 		hub:        hub,
 		sup:        sup,
-		sys:        &sysinfo.Sampler{},
+		host:       providers.Host,
+		svc:        providers.Service,
 		interval:   interval,
 		runtimes:   map[string]domain.Runtime{},
 		demo:       map[string]*demoState{},
@@ -94,9 +104,17 @@ func New(st *store.Store, hub *sse.Hub, sup *supervisor.Manager, interval time.D
 }
 
 func (c *Collector) Run(ctx context.Context) {
+	// Prime providers that need one synchronous fetch (cAdvisor) before the
+	// backfill computes the demo memory budget: an empty snapshot would make the
+	// budget unknown and bake unscaled history into the charts.
+	if primer, ok := c.host.(interface{ Prime(context.Context) }); ok {
+		primer.Prime(ctx)
+	}
 	// Host counters are sampled independently: iostat needs a one second window
-	// and must never delay the telemetry loop.
-	go c.sys.Run(ctx, c.interval)
+	// and cAdvisor must not block the telemetry loop.
+	if bg, ok := c.host.(metrics.BackgroundRunner); ok {
+		go bg.Run(ctx, c.interval)
+	}
 
 	c.backfill()
 	ticker := time.NewTicker(c.interval)
@@ -114,21 +132,50 @@ func (c *Collector) Run(ctx context.Context) {
 
 func (c *Collector) StartedAt() time.Time { return c.startedAt }
 
-// resources snapshots the host in domain shape; the sampler refreshes in the
-// background so this never blocks the control loop.
-func (c *Collector) resources() domain.Resources {
-	snap := c.sys.Collect()
-	return domain.Resources{
-		CPUPercent:      snap.CPUPercent,
-		Load1:           snap.Load1,
-		MemUsedBytes:    snap.MemUsedBytes,
-		MemTotalBytes:   snap.MemTotalBytes,
-		DiskUsedPercent: snap.DiskUsedPercent,
-		CPUCores:        snap.CPUCores,
+// resources snapshots the instance through the selected provider. The provider
+// refreshes in the background, so this never blocks the control loop; the meta
+// travels with the tick so the UI can label the numbers.
+func (c *Collector) resources() (domain.Resources, domain.SourceMeta) {
+	ctx, cancel := context.WithTimeout(context.Background(), c.interval)
+	defer cancel()
+	res, meta, err := c.host.Sample(ctx)
+	if meta.Kind == "" {
+		meta.Kind = c.host.Name()
 	}
+	if meta.SampledAt.IsZero() {
+		meta.SampledAt = time.Now()
+	}
+	if err != nil && meta.Error == "" {
+		meta.Error = err.Error()
+	}
+	if meta.Confidence == "" {
+		meta.Confidence = metrics.ConfidenceNone
+	}
+	if res.Scope == "" {
+		res.Scope = meta.Scope
+	}
+	if res.Scope == "" {
+		res.Scope = metrics.ScopeHost
+	}
+	c.mu.Lock()
+	c.source = meta
+	c.mu.Unlock()
+	return res, meta
 }
 
-// demoMemScale keeps the synthetic fleet inside the host's physical memory. It is
+// SourceMeta is the provenance of the most recent resource sample.
+func (c *Collector) SourceMeta() domain.SourceMeta {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.source
+}
+
+// Providers names the resolved host and service providers for /api/meta.
+func (c *Collector) Providers() (string, string) {
+	return c.host.Name(), c.svc.Name()
+}
+
+// demoMemScale keeps the synthetic fleet inside the instance's memory cap. It is
 // cached after the first computation and shared by backfill and the live loop —
 // if backfill skipped it, the history would be written in unscaled units and the
 // memory chart would show a thirty-fold cliff at process start.
@@ -136,17 +183,28 @@ func (c *Collector) demoMemScale(res domain.Resources) float64 {
 	if c.memScale != 0 {
 		return c.memScale
 	}
+	// Prefer the cgroup limit: inside a container the host's physical RAM is not
+	// the budget the demo fleet has to fit into.
+	capacity := res.MemLimitBytes
+	if capacity <= 0 {
+		capacity = res.MemTotalBytes
+	}
 	var baseline int64
 	for _, svc := range c.st.ListServices() {
 		if svc.Mode == domain.ModeDemo {
 			baseline += int64(sim.ProfileFor(svc).BaseMemMB * (1 << 20))
 		}
 	}
-	if baseline > 0 && res.MemTotalBytes > 0 {
-		// Keep the synthetic fleet at a believable fraction of physical memory. A
+	if baseline > 0 && capacity > 0 {
+		// Keep the synthetic fleet at a believable fraction of the budget. A
 		// laptop runs the console, the browser and the demo together, so 55% of RAM
 		// made the host read as nearly full and drowned the real signal.
-		c.memScale = clampF(float64(res.MemTotalBytes)*0.32/float64(baseline), 0.04, 1.6)
+		c.memScale = clampF(float64(capacity)*0.32/float64(baseline), 0.04, 1.6)
+	} else if baseline > 0 {
+		// Capacity is unknown (cAdvisor has not answered yet). Return a neutral
+		// scale but do not cache it, or the backfill would freeze the wrong budget
+		// into the history.
+		return 1
 	} else {
 		c.memScale = 1
 	}
@@ -161,7 +219,8 @@ func (c *Collector) backfill() {
 		return
 	}
 	now := time.Now()
-	scale := c.demoMemScale(c.resources())
+	res, _ := c.resources()
+	scale := c.demoMemScale(res)
 	step := 60 * time.Second
 	for _, svc := range c.st.ListServices() {
 		if svc.Mode != domain.ModeDemo {
@@ -256,7 +315,7 @@ func (c *Collector) NoteExit(svcID string, deliberate bool) {
 func (c *Collector) tick() {
 	services := c.st.ListServices()
 	now := time.Now()
-	res := c.resources()
+	res, meta := c.resources()
 
 	realPids := make(map[string]int)
 	for _, svc := range services {
@@ -271,7 +330,7 @@ func (c *Collector) tick() {
 			}
 		}
 	}
-	psInfo := readPsBatch(realPids)
+	procMetrics := c.sampleServices(services, realPids)
 
 	scale := c.demoMemScale(res)
 
@@ -280,7 +339,7 @@ func (c *Collector) tick() {
 	statusByID := make(map[string]domain.Status, len(services))
 
 	for _, svc := range services {
-		rt := c.gather(svc, now, res, psInfo, realPids, scale)
+		rt := c.gather(svc, now, res, procMetrics, realPids, scale)
 		newRuntimes[svc.ID] = rt
 		statusByID[svc.ID] = rt.Status
 	}
@@ -298,7 +357,7 @@ func (c *Collector) tick() {
 
 	c.emitTransitions(prev, newRuntimes)
 
-	tick := Tick{At: now, Resources: res, Alerts: flatten(newAlerts), Sparks: map[string][]float64{}}
+	tick := Tick{At: now, Resources: res, SourceMeta: meta, Alerts: flatten(newAlerts), Sparks: map[string][]float64{}}
 	since := now.Add(-time.Hour)
 	for _, svc := range services {
 		samples := c.st.Samples(svc.ID, since)
@@ -329,7 +388,47 @@ func (c *Collector) tick() {
 	c.hub.Broadcast(sse.Message{Type: "tick", Data: tick})
 }
 
-func (c *Collector) gather(svc domain.Service, now time.Time, res domain.Resources, psInfo map[int]procInfo, pids map[string]int, memScale float64) domain.Runtime {
+// sampleServices resolves process metrics for every real workload. Providers
+// that can batch (ps) fork once per tick; others are queried per service.
+func (c *Collector) sampleServices(services []domain.Service, pids map[string]int) map[string]domain.ProcessMetrics {
+	targets := make([]domain.Service, 0, len(services))
+	for _, svc := range services {
+		if svc.Mode != domain.ModeManaged && svc.Mode != domain.ModeObserved {
+			continue
+		}
+		cp := svc
+		if pid := pids[svc.ID]; pid > 0 {
+			cp.PID = pid
+		}
+		targets = append(targets, cp)
+	}
+	out := make(map[string]domain.ProcessMetrics, len(targets))
+	if len(targets) == 0 {
+		return out
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), c.interval)
+	defer cancel()
+	if batch, ok := c.svc.(metrics.BatchServiceProvider); ok {
+		res, err := batch.SampleBatch(ctx, targets)
+		if err != nil {
+			for _, svc := range targets {
+				out[svc.ID] = domain.ProcessMetrics{PID: svc.PID, Source: c.svc.Name(), Error: err.Error()}
+			}
+			return out
+		}
+		return res
+	}
+	for _, svc := range targets {
+		m, err := c.svc.Sample(ctx, svc)
+		if err != nil {
+			m = domain.ProcessMetrics{PID: svc.PID, Source: c.svc.Name(), Error: err.Error()}
+		}
+		out[svc.ID] = m
+	}
+	return out
+}
+
+func (c *Collector) gather(svc domain.Service, now time.Time, res domain.Resources, procMetrics map[string]domain.ProcessMetrics, pids map[string]int, memScale float64) domain.Runtime {
 	prevSample, hadPrev := c.st.LatestSample(svc.ID)
 	var prev *domain.MetricSample
 	if hadPrev {
@@ -341,18 +440,64 @@ func (c *Collector) gather(svc domain.Service, now time.Time, res domain.Resourc
 	c.rndMu.Unlock()
 
 	rt := domain.Runtime{
-		ServiceID: svc.ID,
-		Status:    domain.StatusStopped,
-		Health:    domain.Health{State: "unknown", CheckedAt: now},
-		UpdatedAt: now,
+		ServiceID:  svc.ID,
+		Status:     domain.StatusStopped,
+		Health:     domain.Health{State: "unknown", CheckedAt: now},
+		MemPercent: -1,
+		UpdatedAt:  now,
 	}
 
 	switch svc.Mode {
 	case domain.ModeManaged, domain.ModeObserved:
 		pid := pids[svc.ID]
-		rt.DataSource = "process"
+		rt.DataSource = c.svc.Name()
 		rt.Restarts = c.restarts[svc.ID]
-		if pid == 0 {
+
+		m, hasMetrics := procMetrics[svc.ID]
+		usable := hasMetrics && m.Error == "" && !m.Warming
+		if hasMetrics && m.PID > 0 {
+			pid = m.PID
+		}
+		if pid > 0 {
+			rt.PID = pid
+		}
+
+		switch {
+		case usable:
+			rt.Status = domain.StatusRunning
+			rt.CPU = m.CPU
+			rt.MemBytes = m.MemBytes
+			rt.Threads = m.Threads
+			if !m.StartedAt.IsZero() {
+				started := m.StartedAt
+				rt.StartedAt = &started
+			}
+			if m.Source != "" {
+				rt.DataSource = m.Source
+			}
+			// MemPercent is a share of the instance quota, never of the host's
+			// physical RAM. Without a quota (-1) the memory rule is disabled.
+			limit := res.MemLimitBytes
+			if m.MemLimitBytes > 0 {
+				limit = m.MemLimitBytes
+			}
+			if limit > 0 {
+				rt.MemPercent = round1(float64(m.MemBytes) / float64(limit) * 100)
+			}
+		case hasMetrics && m.Warming:
+			// A cumulative counter needs two reads; writing this tick would put a
+			// fake zero into the chart.
+			rt.Status = domain.StatusUnknown
+			rt.MemBytes = m.MemBytes
+			rt.Threads = m.Threads
+			if m.Source != "" {
+				rt.DataSource = m.Source
+			}
+			rt.LastError = "进程指标预热中（首次采样只建立计数器基线）"
+		case hasMetrics && m.Error != "":
+			rt.Status = domain.StatusUnknown
+			rt.LastError = "进程指标不可读: " + m.Error
+		case pid == 0:
 			// No pid resolved. lsof/ps often cannot see a process owned by another
 			// user, or are blocked outright by a sandbox, even when the workload is
 			// serving. The HTTP probe is the tie-breaker: a healthy response means
@@ -364,35 +509,19 @@ func (c *Collector) gather(svc domain.Service, now time.Time, res domain.Resourc
 					rt.Status = domain.StatusRunning
 					rt.DataSource = "probe"
 					rt.LastError = "进程指标不可读（PID 未解析，仅端口探活）"
-					c.st.AppendSample(svc.ID, domain.MetricSample{T: now.UnixMilli(), Status: rt.Status})
 					return rt
 				}
 			}
 			rt.LastError = "进程未运行"
-			rt.MemPercent = 0
 			return rt
-		}
-		rt.PID = pid
-		rt.Status = domain.StatusRunning
-		if info, ok := psInfo[pid]; ok {
-			rt.CPU = info.CPU
-			rt.MemBytes = info.RSS
-			rt.Threads = info.Threads
-			if res.MemTotalBytes > 0 {
-				rt.MemPercent = round1(float64(info.RSS) / float64(res.MemTotalBytes) * 100)
-			}
-			if info.HasStart {
-				started := info.Started
-				rt.StartedAt = &started
-			}
-		} else {
-			// The pid exists but ps returned nothing for it: the process belongs to
-			// another user, or the tool is blocked by the environment. Report it as
-			// running with a caveat instead of claiming the service is down — the
-			// health probe below still tells us whether it actually serves traffic.
+		default:
+			// The pid exists but the provider returned nothing for it: the process
+			// belongs to another user, or the tool is blocked by the environment.
+			// Report a caveat instead of claiming the service is down.
 			rt.Status = domain.StatusUnknown
-			rt.LastError = "进程指标不可读（ps 受限或属主不同）"
+			rt.LastError = "进程指标不可读（" + c.svc.Name() + " 未返回该 PID）"
 		}
+
 		if started, ok := c.sup.StartedAt(svc.ID); ok && svc.Mode == domain.ModeManaged {
 			rt.StartedAt = &started
 		}
@@ -404,16 +533,20 @@ func (c *Collector) gather(svc domain.Service, now time.Time, res domain.Resourc
 			if rt.Health.State == "fail" && rt.Status == domain.StatusRunning {
 				rt.Status = domain.StatusDegraded
 			}
-			// A passing probe outranks an unreadable ps: the process is demonstrably
-			// serving, so show it as running even when we cannot size it.
+			// A passing probe outranks an unreadable provider: the process is
+			// demonstrably serving, so show it as running even when we cannot size it.
 			if rt.Health.State == "ok" && rt.Status == domain.StatusUnknown {
 				rt.Status = domain.StatusRunning
 			}
 		}
-		c.st.AppendSample(svc.ID, domain.MetricSample{
-			T: now.UnixMilli(), CPU: rt.CPU, Mem: rt.MemBytes, MemPct: rt.MemPercent,
-			Threads: rt.Threads, Status: rt.Status,
-		})
+		// Only record a point when the numbers are real; a warm-up or a failed
+		// source must not drag the history towards zero.
+		if usable {
+			c.st.AppendSample(svc.ID, domain.MetricSample{
+				T: now.UnixMilli(), CPU: rt.CPU, Mem: rt.MemBytes, MemPct: rt.MemPercent,
+				Threads: rt.Threads, Status: rt.Status, Source: rt.DataSource,
+			})
+		}
 		return rt
 
 	default: // demo
@@ -436,7 +569,7 @@ func (c *Collector) gather(svc domain.Service, now time.Time, res domain.Resourc
 			rt.Status = status
 			rt.Health = domain.Health{State: "unknown", Message: "进程已停止", CheckedAt: now}
 			rt.CPU = 0
-			c.st.AppendSample(svc.ID, domain.MetricSample{T: now.UnixMilli(), Status: status})
+			c.st.AppendSample(svc.ID, domain.MetricSample{T: now.UnixMilli(), Status: status, Source: "sim"})
 			return rt
 		}
 
@@ -497,7 +630,7 @@ func (c *Collector) gather(svc domain.Service, now time.Time, res domain.Resourc
 		}
 		c.st.AppendSample(svc.ID, domain.MetricSample{
 			T: now.UnixMilli(), CPU: rt.CPU, Mem: rt.MemBytes, MemPct: rt.MemPercent,
-			Threads: rt.Threads, LatencyMs: sample.LatencyMs, Status: rt.Status,
+			Threads: rt.Threads, LatencyMs: sample.LatencyMs, Status: rt.Status, Source: "sim",
 		})
 		return rt
 	}
@@ -508,7 +641,11 @@ func probe(rt domain.Runtime, svc domain.Service) domain.Health {
 	if path == "" {
 		path = "/healthz"
 	}
-	url := fmt.Sprintf("http://127.0.0.1:%d%s", svc.Port, path)
+	host := svc.HealthHost
+	if host == "" {
+		host = "127.0.0.1"
+	}
+	url := fmt.Sprintf("http://%s:%d%s", host, svc.Port, path)
 	start := time.Now()
 	resp, err := probeClient.Get(url)
 	lat := int(time.Since(start).Milliseconds())
@@ -563,7 +700,7 @@ func (c *Collector) evaluate(svc domain.Service, rt domain.Runtime, all map[stri
 			c.mu.Unlock()
 			if n >= 2 {
 				add("cpu_saturation", domain.SeverityWarning, "CPU 持续高位",
-					fmt.Sprintf("最近 %d 次采样 CPU ≥ 85%%（当前 %.1f%%）", n, rt.CPU))
+					fmt.Sprintf("最近 %d 次采样 CPU ≥ 85%%（当前 %.1f%%，占实例可用 CPU）", n, rt.CPU))
 			}
 		} else {
 			c.mu.Lock()
@@ -571,6 +708,9 @@ func (c *Collector) evaluate(svc domain.Service, rt domain.Runtime, all map[stri
 			c.mu.Unlock()
 		}
 
+		// MemPercent < 0 means the instance has no memory limit (host, or a
+		// cgroup with memory.max=max). The rule is disabled rather than comparing
+		// against physical RAM that is not this workload's budget.
 		if rt.MemPercent >= 88 {
 			c.mu.Lock()
 			c.memHigh[svc.ID]++
@@ -578,7 +718,7 @@ func (c *Collector) evaluate(svc domain.Service, rt domain.Runtime, all map[stri
 			c.mu.Unlock()
 			if n >= 2 {
 				add("memory_pressure", domain.SeverityWarning, "内存接近上限",
-					fmt.Sprintf("当前 %.1f%% 的内存配额，存在 OOM 风险", rt.MemPercent))
+					fmt.Sprintf("当前 %.1f%% 的实例内存配额，存在 OOM 风险", rt.MemPercent))
 			}
 		} else {
 			c.mu.Lock()
@@ -733,94 +873,10 @@ func seedUptime(id string) int64 {
 
 // ---- process metrics -------------------------------------------------------
 
-type procInfo struct {
-	CPU      float64
-	RSS      int64
-	Threads  int
-	Started  time.Time
-	HasStart bool
-}
-
-// readPsBatch samples all real pids in one ps call: forking once per tick
-// instead of once per service.
-func readPsBatch(pids map[string]int) map[int]procInfo {
-	out := map[int]procInfo{}
-	if len(pids) == 0 {
-		return out
-	}
-	ids := make([]string, 0, len(pids))
-	for _, pid := range pids {
-		ids = append(ids, strconv.Itoa(pid))
-	}
-	raw, err := execCommand("ps", "-o", "pid=,pcpu=,rss=,thcount=,etime=", "-p", strings.Join(ids, ","))
-	if err != nil {
-		return out
-	}
-	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
-		f := strings.Fields(line)
-		if len(f) < 4 {
-			continue
-		}
-		pid, err1 := strconv.Atoi(f[0])
-		cpu, err2 := strconv.ParseFloat(f[1], 64)
-		rss, err3 := strconv.ParseInt(f[2], 10, 64)
-		th, err4 := strconv.Atoi(f[3])
-		if err1 != nil || err2 != nil || err3 != nil || err4 != nil {
-			continue
-		}
-		info := procInfo{CPU: round1(cpu), RSS: rss * 1024, Threads: th}
-		// etime is the only portable way to learn when a process we do not
-		// supervise started; without it observed services would always report an
-		// uptime of zero, which is the first thing an operator looks at.
-		if len(f) >= 5 {
-			if d, ok := parseETime(f[4]); ok {
-				info.Started = time.Now().Add(-d)
-				info.HasStart = true
-			}
-		}
-		out[pid] = info
-	}
-	return out
-}
-
-// parseETime decodes ps etime: [[dd-]hh:]mm:ss.
+// parseETime keeps the historical helper available to the regression test; the
+// implementation lives with the ps provider in internal/metrics.
 func parseETime(s string) (time.Duration, bool) {
-	var days int
-	if i := strings.IndexByte(s, '-'); i > 0 {
-		d, err := strconv.Atoi(s[:i])
-		if err != nil {
-			return 0, false
-		}
-		days = d
-		s = s[i+1:]
-	}
-	parts := strings.Split(s, ":")
-	if len(parts) < 2 || len(parts) > 3 {
-		return 0, false
-	}
-	n := len(parts)
-	num := func(i int) (int, bool) {
-		v, err := strconv.Atoi(parts[i])
-		return v, err == nil
-	}
-	sec, ok := num(n - 1)
-	if !ok {
-		return 0, false
-	}
-	min, ok := num(n - 2)
-	if !ok {
-		return 0, false
-	}
-	var hour int
-	if n == 3 {
-		if hour, ok = num(0); !ok {
-			return 0, false
-		}
-	}
-	return time.Duration(days)*24*time.Hour +
-		time.Duration(hour)*time.Hour +
-		time.Duration(min)*time.Minute +
-		time.Duration(sec)*time.Second, true
+	return metrics.ParseETime(s)
 }
 
 // pidOnPort asks lsof who is listening on the port. Returns 0 when lsof is not

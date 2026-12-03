@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { Button, Field, Select } from '@waiyubaodian/ui-kit'
+import { Button, Field, FilterChips, Select } from '@waiyubaodian/ui-kit'
 import { api, ApiError } from '../api/client'
 import { useLive } from '../hooks/useLive'
 import { KIND_LABEL } from '../lib/format'
@@ -51,21 +51,19 @@ export default function Services() {
               onChange={setQ}
             />
           </div>
-          <div className="row" style={{ gap: 4 }}>
-            {KINDS.map((k) => (
-              <button key={k} className={`chip filter ${kind === k ? 'on' : ''}`} onClick={() => setKind(k)}>
-                {k === 'all' ? '全部类型' : KIND_LABEL[k]}
-              </button>
-            ))}
-          </div>
+          <FilterChips
+            ariaLabel="服务类型"
+            value={kind}
+            onChange={setKind}
+            options={KINDS.map((k) => ({ value: k, label: k === 'all' ? '全部类型' : KIND_LABEL[k] }))}
+          />
           <div className="spacer" />
-          <div className="row" style={{ gap: 4 }}>
-            {STATUSES.map((s) => (
-              <button key={s.key} className={`chip filter ${status === s.key ? 'on' : ''}`} onClick={() => setStatus(s.key)}>
-                {s.label}
-              </button>
-            ))}
-          </div>
+          <FilterChips
+            ariaLabel="运行状态"
+            value={status}
+            onChange={setStatus}
+            options={STATUSES.map((s) => ({ value: s.key, label: s.label }))}
+          />
           <Button variant="primary" leading={<Icon name="plus" size={13} />} onClick={() => setCreating(true)}>
             登记服务
           </Button>

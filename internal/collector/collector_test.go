@@ -15,9 +15,10 @@ func newTestCollector(t *testing.T, svc domain.Service) *Collector {
 	t.Helper()
 	dir := t.TempDir()
 	cfg := config.Config{
-		DataDir:        dir,
-		RegistryPath:   filepath.Join(dir, "registry.json"),
-		AllowSynthetic: true,
+		DataDir:         dir,
+		RegistryPath:    filepath.Join(dir, "registry.json"),
+		AllowSynthetic:  true,
+		MetricsInterval: time.Second,
 	}
 	st, err := store.New(cfg)
 	if err != nil {
@@ -26,7 +27,7 @@ func newTestCollector(t *testing.T, svc domain.Service) *Collector {
 	if _, err := st.UpsertService(svc); err != nil {
 		t.Fatalf("upsert: %v", err)
 	}
-	return New(st, sse.NewHub(), nil, time.Second)
+	return New(st, sse.NewHub(), nil, cfg)
 }
 
 // TestIncidentMemoryStaysBounded guards the demo incident path: the memory bump is
@@ -52,7 +53,7 @@ func TestIncidentMemoryStaysBounded(t *testing.T) {
 	scale := c.demoMemScale(res)
 	start := time.Now()
 	for i := 0; i < 40; i++ {
-		rt := c.gather(svc, start.Add(time.Duration(i)*5*time.Second), res, map[int]procInfo{}, map[string]int{}, scale)
+		rt := c.gather(svc, start.Add(time.Duration(i)*5*time.Second), res, map[string]domain.ProcessMetrics{}, map[string]int{}, scale)
 		if rt.Status != domain.StatusDegraded {
 			t.Fatalf("tick %d: incident should degrade the service, got %s", i, rt.Status)
 		}
@@ -77,7 +78,7 @@ func TestMemoryKeepsVaryingAcrossTicks(t *testing.T) {
 	seen := map[int64]struct{}{}
 	start := time.Now()
 	for i := 0; i < 20; i++ {
-		rt := c.gather(svc, start.Add(time.Duration(i)*5*time.Second), res, map[int]procInfo{}, map[string]int{}, scale)
+		rt := c.gather(svc, start.Add(time.Duration(i)*5*time.Second), res, map[string]domain.ProcessMetrics{}, map[string]int{}, scale)
 		seen[rt.MemBytes] = struct{}{}
 	}
 	if len(seen) < 5 {

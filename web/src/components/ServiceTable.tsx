@@ -32,7 +32,7 @@ export function ServiceTable({
       </div>
       {items.map((s) => {
         const rt = s.runtime
-        const memPct = Math.min(100, rt.memPercent)
+        const memPct = rt.memPercent >= 0 ? Math.min(100, rt.memPercent) : 0
         const memTone = memPct > 85 ? 'danger' as const : memPct > 65 ? 'warning' as const : 'accent' as const
         return (
           <div
@@ -74,7 +74,9 @@ export function ServiceTable({
 
             <div className="col" style={{ gap: 4 }}>
               <span className="svc-cell" style={{ fontSize: 11.5 }}>{bytes(rt.memBytes)}</span>
-              <Meter value={memPct} tone={memTone} display={false} height={5} />
+              {rt.memPercent >= 0
+                ? <Meter value={memPct} tone={memTone} display={false} height={5} />
+                : <span className="tiny faint">无内存配额</span>}
             </div>
 
             <div className="row" style={{ justifyContent: 'flex-end', gap: 2 }}>

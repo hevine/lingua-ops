@@ -124,8 +124,8 @@ export function ServiceDrawer({ serviceId, onClose }: { serviceId: string | null
           <div className="grid" style={{ gridTemplateColumns: 'repeat(4,1fr)', gap: 10 }}>
             <MiniStat label="运行时长" value={uptime(rt?.uptimeSec)} />
             <MiniStat label="CPU" value={`${rt?.cpu.toFixed(1) ?? 0}%`} />
-            <MiniStat label="内存" value={bytes(rt?.memBytes)} sub={`${rt?.memPercent.toFixed(0) ?? 0}% 配额`} />
-            <MiniStat label="重启" value={String(rt?.restarts ?? 0)} sub={rt?.dataSource === 'sim' ? '演示数据' : '实测'} />
+            <MiniStat label="内存" value={bytes(rt?.memBytes)} sub={rt && rt.memPercent >= 0 ? `${rt.memPercent.toFixed(0)}% 配额` : '无配额'} />
+            <MiniStat label="重启" value={String(rt?.restarts ?? 0)} sub={rt?.dataSource === 'sim' ? '演示数据' : rt?.dataSource === 'probe' ? '仅探活' : '实测'} />
           </div>
 
           {(detail?.alerts?.length ?? 0) > 0 && (

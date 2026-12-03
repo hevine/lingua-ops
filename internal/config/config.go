@@ -25,9 +25,17 @@ type Config struct {
 	AllowSynthetic   bool
 	ShutdownGrace    time.Duration
 	ReadOnly         bool
+	// MetricsSource selects the telemetry provider: auto | cadvisor | cgroup | host.
+	MetricsSource   string
+	CadvisorURL     string
+	CadvisorTimeout time.Duration
+	// CadvisorMatch maps a service ID onto a cAdvisor container name or label.
+	CadvisorMatch map[string]string
+	CgroupRoot    string
 }
 
 func Load() (Config, error) {
+	match, matchErr := parsePairs(env("APP_CADVISOR_MATCH", ""))
 	cfg := Config{
 		Addr:             env("APP_ADDR", ":8787"),
 		Env:              env("APP_ENV", "dev"),
@@ -40,6 +48,11 @@ func Load() (Config, error) {
 		AllowSynthetic:   envBool("APP_ALLOW_SYNTHETIC", true),
 		ShutdownGrace:    envDuration("APP_SHUTDOWN_GRACE", 12*time.Second),
 		ReadOnly:         envBool("APP_READ_ONLY", false),
+		MetricsSource:    strings.ToLower(env("APP_METRICS_SOURCE", "auto")),
+		CadvisorURL:      strings.TrimRight(env("APP_CADVISOR_URL", ""), "/"),
+		CadvisorTimeout:  envDuration("APP_CADVISOR_TIMEOUT", 2*time.Second),
+		CadvisorMatch:    match,
+		CgroupRoot:       env("APP_CGROUP_ROOT", "/sys/fs/cgroup"),
 	}
 
 	var problems []string
@@ -48,6 +61,27 @@ func Load() (Config, error) {
 	}
 	if cfg.MetricsInterval < time.Second {
 		problems = append(problems, "APP_METRICS_INTERVAL 不得小于 1s")
+	}
+	switch cfg.MetricsSource {
+	case "auto", "cadvisor", "cgroup", "host":
+	default:
+		problems = append(problems, "APP_METRICS_SOURCE 仅支持 auto|cadvisor|cgroup|host")
+	}
+	if cfg.MetricsSource == "cadvisor" && cfg.CadvisorURL == "" {
+		problems = append(problems, "APP_METRICS_SOURCE=cadvisor 时必须配置 APP_CADVISOR_URL")
+	}
+	if cfg.CadvisorURL != "" || cfg.MetricsSource == "cadvisor" {
+		if cfg.CadvisorTimeout <= 0 {
+			problems = append(problems, "APP_CADVISOR_TIMEOUT 必须大于 0")
+		} else if cfg.CadvisorTimeout >= cfg.MetricsInterval/2 {
+			problems = append(problems, "APP_CADVISOR_TIMEOUT 必须小于 APP_METRICS_INTERVAL 的一半，避免阻塞采集循环")
+		}
+	}
+	if cfg.CgroupRoot == "" {
+		problems = append(problems, "APP_CGROUP_ROOT 不能为空")
+	}
+	if matchErr != nil {
+		problems = append(problems, "APP_CADVISOR_MATCH: "+matchErr.Error())
 	}
 	if cfg.LogRetentionDays < 1 {
 		problems = append(problems, "APP_LOG_RETENTION_DAYS 不得小于 1")
@@ -117,4 +151,18 @@ func splitList(s string) []string {
 		}
 	}
 	return out
+}
+
+// parsePairs reads "svc-id=container-name,other=label" into a lookup table.
+func parsePairs(s string) (map[string]string, error) {
+	out := map[string]string{}
+	for _, pair := range splitList(s) {
+		k, v, ok := strings.Cut(pair, "=")
+		k, v = strings.TrimSpace(k), strings.TrimSpace(v)
+		if !ok || k == "" || v == "" {
+			return nil, fmt.Errorf("无法解析 %q，应为 svc-id=container-name", pair)
+		}
+		out[k] = v
+	}
+	return out, nil
 }
