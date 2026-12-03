@@ -24,6 +24,29 @@ export default function Services() {
   const [q, setQ] = useState('')
   const [openId, setOpenId] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)
+  const [batchBusy, setBatchBusy] = useState<'start-all' | 'stop-all' | null>(null)
+
+  const runBatch = async (action: 'start-all' | 'stop-all') => {
+    setBatchBusy(action)
+    try {
+      const res = await api.batch(action)
+      const label = action === 'start-all' ? '一键启动' : '一键停止'
+      const failures = res.results.filter((r) => r.outcome === 'failed')
+      const skipped = res.results.filter((r) => r.outcome === 'skipped')
+      if (failures.length > 0) {
+        pushToast(`${label}完成：成功 ${res.affected} · 跳过 ${res.skipped} · 失败 ${res.failed}（${failures[0].serviceName}: ${failures[0].detail}）`, 'error')
+      } else if (skipped.length > 0) {
+        pushToast(`${label}完成：成功 ${res.affected} · 跳过 ${res.skipped}（${skipped.map((s) => s.serviceName).join('、')}）`, 'success')
+      } else {
+        pushToast(`${label}完成：成功 ${res.affected}`, 'success')
+      }
+      await refresh()
+    } catch (err) {
+      pushToast((err as ApiError).message, 'error')
+    } finally {
+      setBatchBusy(null)
+    }
+  }
 
   const filtered = useMemo(() => {
     return services.filter((s) => {
@@ -64,6 +87,22 @@ export default function Services() {
             onChange={setStatus}
             options={STATUSES.map((s) => ({ value: s.key, label: s.label }))}
           />
+          <Button
+            leading={<Icon name="play" size={13} />}
+            loading={batchBusy === 'start-all'}
+            disabled={batchBusy !== null}
+            onClick={() => runBatch('start-all')}
+          >
+            全部启动
+          </Button>
+          <Button
+            leading={<Icon name="stop" size={13} />}
+            loading={batchBusy === 'stop-all'}
+            disabled={batchBusy !== null}
+            onClick={() => runBatch('stop-all')}
+          >
+            全部停止
+          </Button>
           <Button variant="primary" leading={<Icon name="plus" size={13} />} onClick={() => setCreating(true)}>
             登记服务
           </Button>

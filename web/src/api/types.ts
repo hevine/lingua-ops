@@ -241,6 +241,23 @@ export interface Meta {
   sourceMeta?: SourceMeta
 }
 
+export interface BatchOpResult {
+  serviceId: string
+  serviceName: string
+  mode: Mode
+  outcome: 'started' | 'stopped' | 'skipped' | 'failed'
+  detail?: string
+}
+
+export interface BatchResult {
+  action: 'start-all' | 'stop-all'
+  total: number
+  affected: number
+  skipped: number
+  failed: number
+  results: BatchOpResult[]
+}
+
 export interface LogsResponse {
   lines: LogLine[]
   source: string

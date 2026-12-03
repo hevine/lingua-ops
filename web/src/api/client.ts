@@ -1,5 +1,5 @@
 import type {
-  Alert, EventItem, Graph, LogsResponse, Meta, Overview, Release, Sample,
+  Alert, BatchResult, EventItem, Graph, LogsResponse, Meta, Overview, Release, Sample,
   ServiceDetail, ServiceView,
 } from './types'
 
@@ -95,6 +95,8 @@ export const api = {
   rollback: (id: string) => request<Release>(`/api/releases/${id}/rollback`, { method: 'POST' }),
   action: (id: string, action: 'start' | 'stop' | 'restart') =>
     request<ServiceView>(`/api/services/${id}/${action}`, { method: 'POST' }),
+  batch: (action: 'start-all' | 'stop-all') =>
+    request<BatchResult>(`/api/services/${action}`, { method: 'POST' }),
   createService: (body: Partial<ServiceView>) =>
     request<ServiceView>('/api/services', { method: 'POST', body: JSON.stringify(body) }),
   patchService: (id: string, body: Record<string, unknown>) =>

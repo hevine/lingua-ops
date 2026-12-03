@@ -23,12 +23,7 @@
 
 | ID | 任务 | 负责人（工具） | 状态 | 验收标准 | 产出位置 | 依赖 |
 |---|---|---|---|---|---|---|
-| T-001 | 订单导出 CSV 接口 | Trae | 进行中 | 单测覆盖空/超量/字段缺失；10 万行 < 5s | `feat/export` | — |
-| T-002 | 导出逻辑跨模块抽公共层 | Qoder | 待认领 | 复用率 > 80%；现有测试全绿 | `feat/export-refactor` | T-001 |
-| T-003 | 导出功能对外说明文档 | 豆包 | 待认领 | 含字段口径表 + 3 个调用示例 | `docs/export.md` | T-001 |
-| T-004 | 导出结果批量归档到本地 | WorkBuddy | 待认领 | 按日期分目录，10 万文件 30 分钟内完成 | `deliverables/archive/` | T-001 |
-
-<!-- 上面四行是示例，用完删掉。 -->
+| R-005 | 服务台一键全部启动 / 全部停止 | Trae | 待验收 | 新增 POST /api/services/start-all 与 stop-all，返回逐服务结果（started/stopped/skipped/failed）；managed 服务按依赖序启动、逆序停止；observed 服务跳过不报错；单服务启停回归正常；前端服务页提供「全部启动 / 全部停止」按钮；go test 全绿；curl 实测通过 | `feat/R-005-batch-start-stop` | — |
 
 ---
 

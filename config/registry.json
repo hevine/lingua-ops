@@ -123,6 +123,38 @@
       "autoStart": false,
       "createdAt": "2026-11-22T20:54:30.834417+08:00",
       "updatedAt": "2026-11-22T20:55:54.904279+08:00"
+    },
+    {
+      "id": "languageTV",
+      "name": "LanguageTV 对话视频工作台",
+      "kind": "backend",
+      "group": "外语学习宝典",
+      "description": "外语对话视频工作台（waiyu-dialogue-studio）：无限画布 + 节点工作流，人机协同生成英/日/韩对话场景视频；Express API 监听 4577，/api/health 探活",
+      "owner": "",
+      "tier": 2,
+      "mode": "managed",
+      "cwd": "../../waiyu-dialogue-studio",
+      "command": "npm",
+      "args": [
+        "start"
+      ],
+      "env": {
+        "NODE_ENV": "production"
+      },
+      "port": 4577,
+      "healthPath": "/api/health",
+      "repoUrl": "../../waiyu-dialogue-studio",
+      "branch": "main",
+      "version": "v0.1.0",
+      "dependsOn": [],
+      "tags": [
+        "P1",
+        "dialogue",
+        "video"
+      ],
+      "autoStart": false,
+      "createdAt": "2026-12-03T15:58:42+08:00",
+      "updatedAt": "2026-12-03T15:58:42+08:00"
     }
   ]
 }

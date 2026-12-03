@@ -358,6 +358,162 @@ func (m *Manager) Restart(id string) (domain.ServiceView, error) {
 	return m.view(svc), nil
 }
 
+// ---- batch lifecycle -------------------------------------------------------
+
+// StartAll brings every service up, dependencies first. Observed services are
+// skipped (the platform does not own their processes); managed services that
+// already run are skipped; a single failure does not abort the batch.
+func (m *Manager) StartAll() (domain.BatchResult, error) {
+	return m.batch("start-all", true)
+}
+
+// StopAll terminates every platform-owned process, dependents first.
+func (m *Manager) StopAll() (domain.BatchResult, error) {
+	return m.batch("stop-all", false)
+}
+
+func (m *Manager) batch(action string, dependencyOrder bool) (domain.BatchResult, error) {
+	if m.cfg.ReadOnly {
+		return domain.BatchResult{}, apperr.Conflict("read_only", "当前为只读模式，已禁用进程操作")
+	}
+	svcs := m.st.ListServices()
+	order, err := lifecycleOrder(svcs)
+	if err != nil {
+		return domain.BatchResult{}, err
+	}
+	if !dependencyOrder {
+		for i, j := 0, len(order)-1; i < j; i, j = i+1, j-1 {
+			order[i], order[j] = order[j], order[i]
+		}
+	}
+	byID := make(map[string]domain.Service, len(svcs))
+	for _, svc := range svcs {
+		byID[svc.ID] = svc
+	}
+
+	want := "stopped"
+	if action == "start-all" {
+		want = "started"
+	}
+	res := domain.BatchResult{Action: action, Total: len(order), Results: []domain.BatchOpResult{}}
+	for _, id := range order {
+		svc := byID[id]
+		item := domain.BatchOpResult{ServiceID: svc.ID, ServiceName: svc.Name, Mode: svc.Mode}
+		var err error
+		if action == "start-all" {
+			_, err = m.Start(id)
+		} else {
+			_, err = m.Stop(id)
+		}
+		item.Detail = errorMessage(err)
+		switch {
+		case err == nil:
+			item.Outcome = want
+			res.Affected++
+		case skippable(action, err):
+			item.Outcome = "skipped"
+			res.Skipped++
+		default:
+			item.Outcome = "failed"
+			res.Failed++
+		}
+		res.Results = append(res.Results, item)
+	}
+
+	severity := domain.SeverityInfo
+	if res.Failed > 0 {
+		severity = domain.SeverityWarning
+	}
+	verb := "启动"
+	if action == "stop-all" {
+		verb = "停止"
+	}
+	m.recordEvent(domain.Service{}, "service."+action, severity,
+		fmt.Sprintf("一键%s完成：成功 %d · 跳过 %d · 失败 %d", verb, res.Affected, res.Skipped, res.Failed),
+		map[string]any{"action": action, "affected": res.Affected, "skipped": res.Skipped, "failed": res.Failed})
+	return res, nil
+}
+
+// skippable reports whether a per-service error is an expected no-op inside a
+// batch run rather than a real failure.
+func skippable(action string, err error) bool {
+	e, ok := err.(*apperr.Error)
+	if !ok {
+		return false
+	}
+	switch e.Code {
+	case "observed_mode":
+		return true
+	case "already_running":
+		return action == "start-all"
+	case "not_running":
+		return action == "stop-all"
+	}
+	return false
+}
+
+func errorMessage(err error) string {
+	if err == nil {
+		return ""
+	}
+	if e, ok := err.(*apperr.Error); ok {
+		return e.Message
+	}
+	return err.Error()
+}
+
+// lifecycleOrder returns the service IDs sorted so dependencies come before
+// the services that depend on them. Ties keep the registry's tier/id order so
+// the result is deterministic.
+func lifecycleOrder(svcs []domain.Service) ([]string, error) {
+	byID := make(map[string]domain.Service, len(svcs))
+	for _, svc := range svcs {
+		byID[svc.ID] = svc
+	}
+	const (
+		unvisited = iota
+		visiting
+		done
+	)
+	state := make(map[string]int, len(svcs))
+	order := make([]string, 0, len(svcs))
+	var visit func(id string) error
+	visit = func(id string) error {
+		switch state[id] {
+		case visiting:
+			return apperr.Invalid("dependency_cycle", "服务依赖存在环，无法按依赖顺序编排: "+id)
+		case done:
+			return nil
+		}
+		state[id] = visiting
+		svc := byID[id]
+		for _, dep := range svc.DependsOn {
+			if _, ok := byID[dep]; !ok {
+				return apperr.Invalid("unknown_dependency", svc.Name+" 依赖了未登记的服务: "+dep)
+			}
+			if err := visit(dep); err != nil {
+				return err
+			}
+		}
+		state[id] = done
+		order = append(order, id)
+		return nil
+	}
+	sorted := append([]domain.Service(nil), svcs...)
+	sort.Slice(sorted, func(i, j int) bool {
+		if sorted[i].Tier != sorted[j].Tier {
+			return sorted[i].Tier < sorted[j].Tier
+		}
+		return sorted[i].ID < sorted[j].ID
+	})
+	for _, svc := range sorted {
+		if err := visit(svc.ID); err != nil {
+			return nil, err
+		}
+	}
+	return order, nil
+}
+
 func (m *Manager) CreateService(svc domain.Service) (domain.ServiceView, error) {
 	if m.cfg.ReadOnly {
 		return domain.ServiceView{}, apperr.Conflict("read_only", "当前为只读模式")

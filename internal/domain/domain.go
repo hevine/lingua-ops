@@ -282,6 +282,26 @@ type SourceMeta struct {
 	SampledAt  time.Time `json:"sampledAt"`
 }
 
+// BatchOpResult is the per-service outcome of a batch lifecycle operation.
+type BatchOpResult struct {
+	ServiceID   string `json:"serviceId"`
+	ServiceName string `json:"serviceName"`
+	Mode        Mode   `json:"mode"`
+	// Outcome is started | stopped | skipped | failed.
+	Outcome string `json:"outcome"`
+	Detail  string `json:"detail,omitempty"`
+}
+
+// BatchResult aggregates one start-all / stop-all run.
+type BatchResult struct {
+	Action   string          `json:"action"`
+	Total    int             `json:"total"`
+	Affected int             `json:"affected"`
+	Skipped  int             `json:"skipped"`
+	Failed   int             `json:"failed"`
+	Results  []BatchOpResult `json:"results"`
+}
+
 // Overview is the dashboard payload.
 type Overview struct {
 	GeneratedAt   time.Time  `json:"generatedAt"`

@@ -43,6 +43,8 @@ func (a *API) Routes() http.Handler {
 	mux.HandleFunc("POST /api/services/{id}/start", a.startService)
 	mux.HandleFunc("POST /api/services/{id}/stop", a.stopService)
 	mux.HandleFunc("POST /api/services/{id}/restart", a.restartService)
+	mux.HandleFunc("POST /api/services/start-all", a.startAllServices)
+	mux.HandleFunc("POST /api/services/stop-all", a.stopAllServices)
 	mux.HandleFunc("GET /api/services/{id}/metrics", a.metrics)
 	mux.HandleFunc("GET /api/services/{id}/logs", a.logs)
 	mux.HandleFunc("GET /api/services/{id}/detail", a.detail)
@@ -285,6 +287,24 @@ func (a *API) restartService(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.OK(w, view)
+}
+
+func (a *API) startAllServices(w http.ResponseWriter, r *http.Request) {
+	res, err := a.core.StartAll()
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	httpx.OK(w, res)
+}
+
+func (a *API) stopAllServices(w http.ResponseWriter, r *http.Request) {
+	res, err := a.core.StopAll()
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	httpx.OK(w, res)
 }
 
 func (a *API) metrics(w http.ResponseWriter, r *http.Request) {

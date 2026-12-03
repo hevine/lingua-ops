@@ -54,6 +54,36 @@ git worktree add ../proj-qoder -b refactor/T-002-export-layer
 
 ---
 
+### [R-005] 治理台一键全部启动 / 一键全部停止
+- 状态：已交付（待验收）
+- 上游：用户 → 下游：Trae（已完成）
+- 分支 / 工作区：`feat/R-005-batch-start-stop`（主仓库目录）
+
+- **契约**
+  - 范围：
+    1. 新增 `POST /api/services/start-all`、`POST /api/services/stop-all`，返回逐服务结果（started/stopped/skipped/failed + detail）
+    2. managed 服务按 dependsOn 拓扑序启动、逆序停止；observed 服务跳过不报错；单个失败不中断整批
+    3. 前端服务页新增「全部启动 / 全部停止」按钮，toast 汇总反馈
+    4. registry 登记 languageTV（waiyu-dialogue-studio，npm start，端口 4577，/api/health）为 managed 服务
+  - 边界：不改单服务启停语义；不做健康就绪等待
+  - 验收标准：go vet + go test 全绿；curl 实测批量与单服务启停通过
+
+- **交付物**
+  - 改动文件：`internal/core/manager.go`、`internal/core/manager_test.go`、`internal/domain/domain.go`、`internal/api/api.go`、`web/src/api/client.ts`、`web/src/api/types.ts`、`web/src/pages/Services.tsx`、`config/registry.json`、`AGENTS/TASKS.md`、`AGENTS/DECISIONS.md`、`internal/webui/dist/*`（构建产物）
+  - 证据：
+    - `go vet` 无告警；`go test ./...` 全 ok（core 0.451s，含新增 lifecycleOrder 3 用例）
+    - start-all：waiyu-api / edge-tts / languageTV started，observed skipped，failed=0
+    - stop-all：waiyu-api / edge-tts stopped，4399 / 8109 探活 000 确认下线
+    - 单服务回归：edge-tts stop → 8109 000；start → 8109 200
+    - 终态 overview counts：`{total:5, running:5, stopped:0, crashed:0}`
+
+- **备注（坑、待确认项）**：
+  - 孤儿进程占端口会造成假 running：collector 按端口探活显示 running，但 supervisor 未托管，stop 报「当前没有由平台托管的进程」。已清理 4399 孤儿（PID 20611）与 4577 手动实例，现 5 个服务全部由治理台托管
+  - stop 后立即 start 同一服务，可能因状态快照滞后被 already_running 拒绝，等一个采集周期（数秒）即可
+  - 本机无系统 Go，构建须先 `. scripts/goenv.sh` 再 `make build`；替换运行中的二进制前先停 8787
+
+---
+
 ### [T-001] 订单导出 CSV 接口
 - 状态：已交付
 - 上游：豆包 → 下游：Trae
