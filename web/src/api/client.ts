@@ -1,6 +1,6 @@
 import type {
-  Alert, BatchResult, EventItem, Graph, LogsResponse, Meta, Overview, Release, Sample,
-  ServiceDetail, ServiceView,
+  Alert, BatchResult, DispatchResponse, EventItem, Graph, LogsResponse, Meta, Overview, PoolLine,
+  PoolPack, PoolProject, PoolStats, Release, Sample, ServiceDetail, ServiceView,
 } from './types'
 
 const BASE = (import.meta.env.VITE_API_BASE as string | undefined) ?? ''
@@ -102,6 +102,33 @@ export const api = {
   patchService: (id: string, body: Record<string, unknown>) =>
     request<ServiceView>(`/api/services/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
   deleteService: (id: string) => request<{ deleted: boolean }>(`/api/services/${id}`, { method: 'DELETE' }),
+  // ---- 模型池（面板编辑入口；dispatch/usage/failure 走项目令牌，不经面板） ----
+  poolLines: () => request<{ lines: PoolLine[] }>('/api/pool/lines'),
+  poolAddLine: (body: Record<string, unknown>) =>
+    request<PoolLine>('/api/pool/lines', { method: 'POST', body: JSON.stringify(body) }),
+  poolPatchLine: (id: string, body: Record<string, unknown>) =>
+    request<PoolLine>(`/api/pool/lines/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  poolDeleteLine: (id: string) => request<{ deleted: boolean }>(`/api/pool/lines/${id}`, { method: 'DELETE' }),
+  poolResetLine: (id: string) => request<PoolLine>(`/api/pool/lines/${id}/reset`, { method: 'POST' }),
+  poolReorderLines: (ids: string[]) =>
+    request<{ lines: PoolLine[] }>('/api/pool/lines/reorder', { method: 'POST', body: JSON.stringify({ ids }) }),
+  poolPacks: () => request<{ packs: PoolPack[] }>('/api/pool/packs'),
+  poolAddPack: (body: Record<string, unknown>) =>
+    request<PoolPack>('/api/pool/packs', { method: 'POST', body: JSON.stringify(body) }),
+  poolPatchPack: (id: string, body: Record<string, unknown>) =>
+    request<PoolPack>(`/api/pool/packs/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  poolDeletePack: (id: string) => request<{ deleted: boolean }>(`/api/pool/packs/${id}`, { method: 'DELETE' }),
+  poolProjects: () => request<{ projects: PoolProject[] }>('/api/pool/projects'),
+  poolAddProject: (id: string) =>
+    request<{ id: string; token: string }>('/api/pool/projects', { method: 'POST', body: JSON.stringify({ id }) }),
+  poolDeleteProject: (id: string) => request<{ deleted: boolean }>(`/api/pool/projects/${id}`, { method: 'DELETE' }),
+  poolStats: (days = 14) => request<PoolStats>(`/api/pool/stats?days=${days}`),
+  poolDispatchProbe: (projectToken: string, project: string, profile = 'balanced') => {
+    const qs = new URLSearchParams({ project, profile })
+    return request<DispatchResponse>(`/api/pool/dispatch?${qs.toString()}`, {
+      headers: { Authorization: `Bearer ${projectToken}` },
+    })
+  },
 }
 
 export function streamUrl(): string {

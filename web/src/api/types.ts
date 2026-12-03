@@ -241,6 +241,92 @@ export interface Meta {
   sourceMeta?: SourceMeta
 }
 
+// ---- 模型池（治理台是数据权威） ----------------------------------------------
+
+export type LineStatus = 'ready' | 'cooling' | 'exhausted' | 'invalid'
+
+export interface PoolLine {
+  id: string
+  label: string
+  providerId: string
+  baseUrl: string
+  model: string
+  keyMasked: string
+  keyFingerprint: string
+  jsonMode: boolean
+  timeoutMs: number
+  priority: number
+  enabled: boolean
+  status: LineStatus
+  cooldownUntil: string | null
+  failCount: number
+  successCount: number
+  lastError: string
+  lastErrorAt: string | null
+  lastUsedAt: string | null
+  createdAt: string
+  updatedAt: string
+  hasKey: boolean
+  packStopped: boolean
+  urgentExpiryMs: number
+}
+
+export interface PoolPack {
+  id: string
+  label: string
+  providerId: string
+  model: string
+  initialTokens: number
+  snapshotAt: string
+  expiresAt: string
+  note: string
+  enabled: boolean
+  createdAt: string
+  updatedAt: string
+  usedTokens: number
+  remainingTokens: number
+  daysLeft: number
+  expired: boolean
+  urgent: boolean
+  modelStopped: boolean
+}
+
+export interface PoolProject {
+  id: string
+  createdAt: string
+}
+
+export interface DispatchCandidate {
+  keyId: string
+  label: string
+  providerId: string
+  baseUrl: string
+  model: string
+  jsonMode: boolean
+  timeoutMs: number
+}
+
+export interface DispatchResponse {
+  lines: DispatchCandidate[]
+  stoppedModels: string[]
+  leaseId: string
+  ttlMs: number
+}
+
+export interface PoolStats {
+  days: Array<{
+    date: string
+    promptTokens: number
+    completionTokens: number
+    totalTokens: number
+    calls: number
+    okCalls: number
+    byProject: Record<string, number>
+    byModel: Record<string, number>
+    byKind: Record<string, number>
+  }>
+}
+
 export interface BatchOpResult {
   serviceId: string
   serviceName: string

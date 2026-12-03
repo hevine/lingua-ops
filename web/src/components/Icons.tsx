@@ -32,6 +32,7 @@ const PATHS: Record<string, React.ReactNode> = {
   clock: <><circle cx="12" cy="12" r="8.5" /><path d="M12 7.5V12l3 2" /></>,
   code: <path d="m9 8-5 4 5 4M15 8l5 4-5 4" />,
   refresh: <><path d="M4 12a8 8 0 0 1 13.7-5.6L20 8" /><path d="M20 4v4h-4" /><path d="M20 12a8 8 0 0 1-13.7 5.6L4 16" /><path d="M4 20v-4h4" /></>,
+  pool: <><rect x="3" y="4" width="18" height="5" rx="2" /><rect x="3" y="13" width="8" height="7" rx="2" /><path d="M15.5 13.5v6M13 16.5h5" /><path d="M7 6.5h.01" /></>,
 }
 
 export function Icon({ name, size = 16, style }: { name: keyof typeof PATHS | string; size?: number; style?: React.CSSProperties }) {
