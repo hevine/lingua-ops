@@ -271,7 +271,7 @@ func (m *Module) listLineViewsLocked(now time.Time) []LineView {
 		view := LineView{Line: cloneLine(line), HasKey: line.KeyCipher != ""}
 		view.KeyCipher = ""
 		view.PackStopped = modelPackStopped(packs, line.Model, now)
-		view.UrgentExpiry = urgentExpiryMs(packs, line.Model, line.ProviderID, now)
+		view.UrgentExpiry = urgentExpiryMs(packs, line.ProviderID, line.Model, now)
 		views = append(views, view)
 	}
 	sort.SliceStable(views, func(i, j int) bool {
@@ -511,7 +511,7 @@ func (m *Module) LineView(id string) (LineView, error) {
 		view := LineView{Line: cloneLine(line), HasKey: line.KeyCipher != ""}
 		view.KeyCipher = ""
 		view.PackStopped = modelPackStopped(packs, line.Model, now)
-		view.UrgentExpiry = urgentExpiryMs(packs, line.Model, line.ProviderID, now)
+		view.UrgentExpiry = urgentExpiryMs(packs, line.ProviderID, line.Model, now)
 		return view, nil
 	}
 	return LineView{}, apperr.NotFound("line_not_found", "线路不存在: "+id)

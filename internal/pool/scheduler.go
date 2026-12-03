@@ -328,6 +328,8 @@ func modelPackStopped(packs []PackView, model string, now time.Time) bool {
 type dispatchLine struct {
 	candidate Candidate
 	stopped   bool
+	priority  int
+	createdAt time.Time
 }
 
 // Dispatch produces the ordered candidate list for one project request.
@@ -368,9 +370,20 @@ func (m *Module) Dispatch(profile RunProfile, exclude map[string]bool) (lines []
 		base = append(base, dispatchLine{
 			candidate: candidateOf(line, plain),
 			stopped:   modelPackStopped(packs, line.Model, now),
+			priority:  line.Priority,
+			createdAt: line.CreatedAt,
 		})
 	}
 	m.mu.RUnlock()
+
+	// 切片顺序 ≠ 优先级顺序：面板改序（reorder / patch）只改 Priority 字段、不动切片位置，
+	// 这里必须显式排序，对齐 TS 侧 SQL 的 ORDER BY priority ASC, created_at ASC。
+	sort.SliceStable(base, func(i, j int) bool {
+		if base[i].priority != base[j].priority {
+			return base[i].priority < base[j].priority
+		}
+		return base[i].createdAt.Before(base[j].createdAt)
+	})
 
 	// Pack-stopped lines are dropped entirely (宁可回落其他额度，不走钱包计费).
 	live := make([]dispatchLine, 0, len(base))

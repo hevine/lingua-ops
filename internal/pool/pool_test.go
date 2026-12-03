@@ -258,6 +258,36 @@ func TestDispatchCooldownAndExcludeAndSuccess(t *testing.T) {
 	}
 }
 
+// 回归（P0 缺陷）：面板改序只写 Priority 字段、不动 state 切片位置，
+// Dispatch 必须按 priority 显式排序（对齐 TS 的 ORDER BY priority ASC, created_at ASC），
+// 而不是沿切片物理顺序遍历——否则「重排后调度顺序不变」。
+func TestDispatchFollowsReorder(t *testing.T) {
+	m := newTestModule(t)
+	now := time.Now()
+	line := func(id string, priority int) Line {
+		return Line{ID: id, ProviderID: "zhipu", Model: "glm-" + strings.ToLower(id), KeyCipher: Seal(m.key, "sk-"+id), Priority: priority, Enabled: true, Status: StatusReady, CreatedAt: now}
+	}
+	// 刻意按与优先级相反的物理顺序写入切片
+	m.state.Lines = []Line{line("C", 30), line("B", 20), line("A", 10)}
+
+	if q, _, _ := m.Dispatch(ProfileBalanced, nil); q[0].KeyID != "A" || q[1].KeyID != "B" || q[2].KeyID != "C" {
+		t.Fatalf("切片序是反的，应按 priority 排序: %v", keyIDs(q))
+	}
+	if err := m.ReorderLines([]string{"C", "A", "B"}); err != nil {
+		t.Fatal(err)
+	}
+	if q, _, _ := m.Dispatch(ProfileBalanced, nil); q[0].KeyID != "C" || q[1].KeyID != "A" || q[2].KeyID != "B" {
+		t.Fatalf("重排后 dispatch 顺序应跟随新 priority: %v", keyIDs(q))
+	}
+	// 同优先级保持 createdAt 稳定序（对齐 created_at ASC）
+	if err := m.mutate(func(s *stateFile) { s.Lines[0].Priority = 5 }); err != nil { // C=5 最前
+		t.Fatal(err)
+	}
+	if q, _, _ := m.Dispatch(ProfileBalanced, nil); q[0].KeyID != "C" {
+		t.Fatalf("改字段后立即生效: %v", keyIDs(q))
+	}
+}
+
 func TestDispatchProfileRules(t *testing.T) {
 	m := newTestModule(t)
 	now := time.Now()
