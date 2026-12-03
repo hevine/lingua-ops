@@ -2,6 +2,10 @@ package pool
 
 import (
 	"encoding/base64"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -472,4 +476,298 @@ func TestMasterKeyFileGeneratedAndReused(t *testing.T) {
 	if err != nil || cand.APIKey != "sk-file-key" {
 		t.Fatalf("重启后应能用落盘主密钥解开旧密文: %v", err)
 	}
+}
+
+// ---- P4 多平台 ----------------------------------------------------------------
+
+func TestProviderDefaultSeedAndV2Migration(t *testing.T) {
+	dir := t.TempDir()
+	cfg := config.Config{DataDir: dir}
+
+	// v1 状态文件（无 providers）→ 载入时应种下 4 个默认平台并升级 v2
+	v1 := map[string]any{
+		"version": 1,
+		"projects": []map[string]any{
+			{"id": "legacy", "tokenCipher": "v1:x:y:z", "createdAt": time.Now().Format(time.RFC3339)},
+		},
+		"lines": []map[string]any{},
+		"packs": []map[string]any{},
+	}
+	raw, _ := json.Marshal(v1)
+	if err := os.MkdirAll(filepath.Join(dir, "pool"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "pool", "pool-state.json"), raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	providers := m.ListProviderViews()
+	if len(providers) != 4 {
+		t.Fatalf("v1 迁移应种下 4 个平台, got %d", len(providers))
+	}
+	if providers[0].ID != "zhipu" || providers[1].ID != "volcano-ark" || providers[2].ID != "aliyun-bailian" || providers[3].ID != "tencent-tokenhub" {
+		t.Fatalf("平台种子不对: %v", providerIDs(providers))
+	}
+	for _, view := range providers {
+		if view.KeyCipher != "" || view.HasKey {
+			t.Fatalf("平台视图不应泄露密文: %+v", view)
+		}
+	}
+	// 落盘应为 v2，且线路/包的 modality/unit 已补默认值
+	m.AddLine(AddLineInput{Label: "L", ProviderID: "zhipu", BaseURL: "https://x", Model: "m", APIKey: "sk"})
+	_, err = m.AddPack(PackInput{Label: "包", ProviderID: "zhipu", Model: "m", InitialTokens: 1000, ExpiresAt: "2027-06-03"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	disk, err := os.ReadFile(filepath.Join(dir, "pool", "pool-state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(disk), `"version": 2`) {
+		t.Fatal("迁移后落盘应为 version 2")
+	}
+	if !strings.Contains(string(disk), `"modality": "llm"`) || !strings.Contains(string(disk), `"unit": "token"`) {
+		t.Fatal("v2 状态应显式带 modality/unit")
+	}
+}
+
+func TestProviderKeyFallbackAndOverride(t *testing.T) {
+	m := newTestModule(t)
+	if _, err := m.AddProvider(AddProviderInput{ID: "volcano-ark", Name: "火山方舟", Protocol: "ark", BaseURL: "https://ark.example/api/v3"}); err != nil {
+		t.Fatal(err)
+	}
+	// 未配置平台 Key 时也允许登记线路（先录清单后补 Key），但标记缺 Key、不参与调度
+	keyless, err := m.AddLine(AddLineInput{Label: "方舟先登记", ProviderID: "volcano-ark", BaseURL: "https://ark.example/api/v3", Model: "Doubao-Seed-TTS-3.0", Modality: ModalityTTS})
+	if err != nil {
+		t.Fatalf("无 Key 线路应允许登记: %v", err)
+	}
+	if keyless.HasKey || keyless.KeySource != "none" {
+		t.Fatalf("无 Key 线路应标缺 Key: hasKey=%v source=%s", keyless.HasKey, keyless.KeySource)
+	}
+	if q, _, _ := m.Dispatch(ProfileBalanced, nil); len(q) != 0 {
+		t.Fatalf("缺 Key 线路不应参与调度: %v", keyIDs(q))
+	}
+	if err := m.SetProviderKey("volcano-ark", "ark-key-plain-123"); err != nil {
+		t.Fatal(err)
+	}
+	line, err := m.AddLine(AddLineInput{Label: "方舟 glm", ProviderID: "volcano-ark", BaseURL: "https://ark.example/api/v3", Model: "glm-5-4-261123"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if line.HasKey != true || line.KeySource != "provider" {
+		t.Fatalf("无线路 Key 时应回落平台 Key: hasKey=%v source=%s", line.HasKey, line.KeySource)
+	}
+	cand, err := m.ResolveLine(line.ID)
+	if err != nil || cand.APIKey != "ark-key-plain-123" || cand.Protocol != "ark" {
+		t.Fatalf("应解密平台统一 Key 且带协议: %+v %v", cand, err)
+	}
+	// 线路自带 Key 覆盖平台 Key
+	if err := m.PatchLine(line.ID, PatchLineInput{APIKey: "line-override-key"}); err != nil {
+		t.Fatal(err)
+	}
+	if cand, err = m.ResolveLine(line.ID); err != nil || cand.APIKey != "line-override-key" {
+		t.Fatalf("线路 Key 应覆盖平台 Key: %+v %v", cand, err)
+	}
+	view, _ := m.LineView(line.ID)
+	if view.KeySource != "line" {
+		t.Fatalf("覆盖后 KeySource 应为 line, got %s", view.KeySource)
+	}
+	// 平台 Key 清除后，无自有 Key 的线路失去 Key（这里先清掉线路覆盖再验证）
+	if _, err := m.AddLine(AddLineInput{Label: "方舟 embed", ProviderID: "volcano-ark", BaseURL: "https://ark.example/api/v3", Model: "Doubao-embedding", Modality: ModalityEmbedding}); err != nil {
+		t.Fatal(err)
+	}
+	dir := m.cfg.DataDir
+	m2, err := New(config.Config{DataDir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reloaded := m2.ListLineViews()
+	for _, view := range reloaded {
+		if view.Model == "Doubao-embedding" {
+			if !view.HasKey || view.KeySource != "provider" {
+				t.Fatalf("重启后平台统一 Key 应保持: hasKey=%v source=%s", view.HasKey, view.KeySource)
+			}
+			if cand, err := m2.ResolveLine(view.ID); err != nil || cand.APIKey != "ark-key-plain-123" {
+				t.Fatalf("重启后应仍能解密平台 Key: %+v %v", cand, err)
+			}
+		}
+	}
+}
+
+func TestProviderDeleteGuardAndCRUD(t *testing.T) {
+	m := newTestModule(t)
+	if _, err := m.AddProvider(AddProviderInput{ID: "aliyun-bailian", Name: "阿里云百炼", Protocol: "openai", BaseURL: "https://b.example/v1"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.SetProviderKey("aliyun-bailian", "bk-1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.PatchProvider("aliyun-bailian", PatchProviderInput{Name: "百炼", BaseURL: "https://b2.example/v1"}); err != nil {
+		t.Fatal(err)
+	}
+	line, err := m.AddLine(AddLineInput{Label: "qwen", ProviderID: "aliyun-bailian", BaseURL: "https://b2.example/v1", Model: "qwen3.8-max"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.DeleteProvider("aliyun-bailian"); err == nil {
+		t.Fatal("有关联线路时删除平台应被拒绝")
+	}
+	if err := m.DeleteLine(line.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.DeleteProvider("aliyun-bailian"); err != nil {
+		t.Fatalf("无引用后应可删除平台: %v", err)
+	}
+	if err := m.SetProviderKey("aliyun-bailian", "x"); err == nil {
+		t.Fatal("对不存在平台设 Key 应 404")
+	}
+}
+
+func TestNonLLMLinesExcludedFromDispatch(t *testing.T) {
+	m := newTestModule(t)
+	now := time.Now()
+	m.state.Lines = []Line{
+		{ID: "chat", ProviderID: "zhipu", Model: "glm-a", Modality: ModalityLLM, KeyCipher: Seal(m.key, "k1"), Priority: 10, Enabled: true, Status: StatusReady, CreatedAt: now},
+		{ID: "embed", ProviderID: "zhipu", Model: "Doubao-embedding", Modality: ModalityEmbedding, KeyCipher: Seal(m.key, "k2"), Priority: 20, Enabled: true, Status: StatusReady, CreatedAt: now},
+		{ID: "tts", ProviderID: "volcano-ark", Model: "Doubao-Seed-TTS-3.0", Modality: ModalityTTS, KeyCipher: Seal(m.key, "k3"), Priority: 30, Enabled: true, Status: StatusReady, CreatedAt: now},
+		{ID: "legacy", ProviderID: "zhipu", Model: "glm-b", KeyCipher: Seal(m.key, "k4"), Priority: 40, Enabled: true, Status: StatusReady, CreatedAt: now}, // 无 modality = llm
+	}
+	q, _, _ := m.Dispatch(ProfileBalanced, nil)
+	if len(q) != 2 || q[0].KeyID != "chat" || q[1].KeyID != "legacy" {
+		t.Fatalf("非 llm 线路不应进入 chat dispatch: %v", keyIDs(q))
+	}
+}
+
+func TestNonTokenPackIsObservationOnly(t *testing.T) {
+	m := newTestModule(t)
+	now := time.Now()
+	soon := now.Add(3 * 24 * time.Hour)
+	far := now.Add(90 * 24 * time.Hour)
+	m.state.Lines = []Line{
+		{ID: "tts", ProviderID: "volcano-ark", Model: "Doubao-Seed-TTS-3.0", Modality: ModalityTTS, KeyCipher: Seal(m.key, "k1"), Priority: 10, Enabled: true, Status: StatusReady, CreatedAt: now},
+		{ID: "A", ProviderID: "zhipu", Model: "glm-a", KeyCipher: Seal(m.key, "k2"), Priority: 20, Enabled: true, Status: StatusReady, CreatedAt: now},
+		{ID: "B", ProviderID: "zhipu", Model: "glm-b", KeyCipher: Seal(m.key, "k3"), Priority: 30, Enabled: true, Status: StatusReady, CreatedAt: now},
+	}
+	m.state.Packs = []Pack{
+		// TTS 字符包 3 天后到期：非 token → 不紧迫、不停线
+		{ID: "tts-char", ProviderID: "volcano-ark", Model: "Doubao-Seed-TTS-3.0", Unit: "char", Modality: ModalityTTS, InitialTokens: 5000, SnapshotAt: now.Add(-time.Hour), ExpiresAt: soon, Enabled: true},
+		// glm-a token 包 3 天后到期：紧迫 → 排前
+		{ID: "glm-a-token", ProviderID: "zhipu", Model: "glm-a", Unit: "token", InitialTokens: 1000, SnapshotAt: now.Add(-time.Hour), ExpiresAt: soon, Enabled: true},
+		{ID: "glm-b-token", ProviderID: "zhipu", Model: "glm-b", Unit: "token", InitialTokens: 1000, SnapshotAt: now.Add(-time.Hour), ExpiresAt: far, Enabled: true},
+	}
+	q, stopped, _ := m.Dispatch(ProfileBalanced, nil)
+	if q[0].KeyID != "A" || q[1].KeyID != "B" {
+		t.Fatalf("token 紧迫包应置顶: %v", keyIDs(q))
+	}
+	if len(stopped) != 0 {
+		t.Fatalf("字符包不应触发停线: %v", stopped)
+	}
+	packs := m.ListPackViews()
+	for _, view := range packs {
+		if view.ID == "tts-char" && view.Urgent {
+			t.Fatal("非 token 包不应标紧迫")
+		}
+		if view.ID == "glm-a-token" && !view.Urgent {
+			t.Fatal("token 紧迫包判定不应回归")
+		}
+	}
+	// 字符包耗尽也不停 TTS 线（虽然 TTS 线本就不进 chat dispatch——这里验证 modelStopped 标记）
+	views := m.ListLineViews()
+	for _, view := range views {
+		if view.ID == "tts" && view.PackStopped {
+			t.Fatal("字符包不应导致包尽停线标记")
+		}
+	}
+}
+
+// ---- 探针（httptest 本地回环） ------------------------------------------------
+
+func TestProbesAgainstLocalServer(t *testing.T) {
+	var gotPath, gotAuth, gotModel string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		gotAuth = r.Header.Get("Authorization")
+		body, _ := io.ReadAll(r.Body)
+		var payload map[string]any
+		_ = json.Unmarshal(body, &payload)
+		if m, ok := payload["model"].(string); ok {
+			gotModel = m
+		}
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/chat/completions"):
+			_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"pong"}}]}`))
+		case strings.HasSuffix(r.URL.Path, "/embeddings"):
+			_, _ = w.Write([]byte(`{"data":[{"embedding":[0.1]}]}`))
+		case strings.HasSuffix(r.URL.Path, "/models"):
+			_, _ = w.Write([]byte(`{"data":[{"id":"m1"},{"id":"m2"}]}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":"nope"}`))
+		}
+	}))
+	defer server.Close()
+
+	c := Candidate{KeyID: "t", ProviderID: "zhipu", BaseURL: server.URL, APIKey: "sk-probe", Model: "glm-x", Protocol: ProtocolOpenAI}
+
+	res := runProbe(withModality(c, ModalityLLM), false, time.Now())
+	if !res.OK || gotPath != "/chat/completions" || gotAuth != "Bearer sk-probe" || gotModel != "glm-x" {
+		t.Fatalf("llm 探针不对: ok=%v path=%s auth=%s model=%s summary=%s", res.OK, gotPath, gotAuth, gotModel, res.Summary)
+	}
+	if res.LatencyMs < 0 {
+		t.Fatal("延迟应被记录")
+	}
+
+	res = runProbe(withModality(c, ModalityEmbedding), false, time.Now())
+	if !res.OK || gotPath != "/embeddings" {
+		t.Fatalf("embedding 探针不对: ok=%v path=%s", res.OK, gotPath)
+	}
+
+	res = runProbe(withModality(c, ModalityImage), false, time.Now())
+	if !res.OK || !strings.Contains(res.Summary, "不真调用") {
+		t.Fatalf("image 默认只验 Key: ok=%v %s", res.OK, res.Summary)
+	}
+
+	res = runProbe(withModality(c, Modality3D), false, time.Now())
+	if !res.OK || !strings.Contains(res.Summary, "模型列表") {
+		t.Fatalf("3d 探针应走 /models: %s", res.Summary)
+	}
+
+	// 401 → Key 无效
+	bad := Candidate{KeyID: "t", BaseURL: server.URL, APIKey: "wrong", Model: "m", Protocol: ProtocolOpenAI, Modality: ModalityLLM}
+	reject := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"error":{"message":"invalid api key"}}`))
+	}))
+	defer reject.Close()
+	bad.BaseURL = reject.URL
+	res = runProbe(bad, false, time.Now())
+	if res.OK || !strings.Contains(res.Summary, "401") {
+		t.Fatalf("401 应判失败: ok=%v %s", res.OK, res.Summary)
+	}
+}
+
+func TestProbeASRSilenceWavShape(t *testing.T) {
+	wav := silenceWav(16000, 1)
+	if len(wav) != 44+32000 {
+		t.Fatalf("1s 16k mono 16bit wav 应为 44+32000 字节, got %d", len(wav))
+	}
+	if string(wav[:4]) != "RIFF" || string(wav[8:12]) != "WAVE" {
+		t.Fatal("wav 头不对")
+	}
+}
+
+func withModality(c Candidate, modality string) Candidate {
+	c.Modality = modality
+	return c
+}
+
+func providerIDs(views []ProviderView) []string {
+	out := make([]string, 0, len(views))
+	for _, view := range views {
+		out = append(out, view.ID)
+	}
+	return out
 }

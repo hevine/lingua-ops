@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Button, EmptyState, Field, Select } from '@waiyubaodian/ui-kit'
 import { api, ApiError } from '../api/client'
-import type { PoolLine, PoolPack } from '../api/types'
+import type { PoolLine, PoolPack, PoolProvider } from '../api/types'
 import { useLive } from '../hooks/useLive'
 import { relative } from '../lib/format'
 import { Panel, SectionHead } from '../components/Glass'
@@ -9,20 +9,12 @@ import { Modal } from '../components/Overlay'
 import { Icon } from '../components/Icons'
 
 /**
- * 模型池管理页 —— 线路与资源包的唯一维护入口。
+ * 模型池管理页 —— 平台 / 线路 / 资源包的唯一维护入口（P4 多平台）。
  *
- * waiyu-baodian / languageTV 通过 /api/pool/dispatch 领取候选线路，
- * 这里是唯一能改池数据的地方（P3 起 baodian 面板摘除写入口）。
+ * 顶部按服务提供商分 tab（智谱｜火山方舟｜阿里云百炼｜腾讯 tokenHub + 其他）；
+ * 每个平台有「统一 Key」入口（AES-256-GCM 加密落盘，线路可自带 Key 覆盖）
+ * 与全模态「测通」。非 token 单位的资源包只登记观测，不参与自动扣减与停线。
  */
-
-const PROVIDERS = [
-  { value: 'zhipu', label: '智谱 GLM', sublabel: 'jsonMode 开' },
-  { value: 'hunyuan', label: '腾讯混元', sublabel: 'jsonMode 关' },
-  { value: 'modelscope', label: '魔搭 ModelScope', sublabel: 'jsonMode 关' },
-  { value: 'dashscope', label: '通义千问', sublabel: 'jsonMode 开' },
-  { value: 'deepseek', label: 'DeepSeek', sublabel: 'jsonMode 开' },
-  { value: 'custom', label: '自定义接口', sublabel: '按 Base URL 判断' },
-]
 
 const STATUS_STYLE: Record<string, { label: string; color: string }> = {
   ready: { label: '可用', color: 'var(--ok)' },
@@ -31,18 +23,57 @@ const STATUS_STYLE: Record<string, { label: string; color: string }> = {
   invalid: { label: 'Key 无效', color: 'var(--crit)' },
 }
 
+const MODALITY_STYLE: Record<string, { label: string; color: string }> = {
+  llm: { label: '对话', color: 'var(--accent)' },
+  embedding: { label: '向量', color: 'var(--ok)' },
+  tts: { label: '语音合成', color: '#c084fc' },
+  asr: { label: '语音识别', color: '#818cf8' },
+  image: { label: '图像', color: '#f59e0b' },
+  '3d': { label: '3D', color: '#f97316' },
+  omni: { label: '全模态', color: '#22d3ee' },
+}
+
+const MODALITY_OPTIONS = [
+  { value: 'llm', label: '对话 LLM（参与聊天调度）' },
+  { value: 'embedding', label: '向量（检索/记忆）' },
+  { value: 'tts', label: '语音合成 TTS' },
+  { value: 'asr', label: '语音识别 ASR' },
+  { value: 'image', label: '图像生成' },
+  { value: '3d', label: '3D 生成' },
+  { value: 'omni', label: '全模态' },
+]
+
+const UNIT_OPTIONS = [
+  { value: 'token', label: 'token（自动扣减）' },
+  { value: 'char', label: '字符（观测）' },
+  { value: 'second', label: '秒（观测）' },
+  { value: 'minute', label: '分钟（观测）' },
+  { value: 'image', label: '张·图像（观测）' },
+  { value: 'request', label: '次（观测）' },
+]
+
+const UNIT_LABEL: Record<string, string> = {
+  token: 'token', char: '字符', second: '秒', minute: '分钟', image: '张', request: '次',
+}
+
 const fmtTokens = (n: number) => n.toLocaleString('en-US')
+const isTokenUnit = (unit: string) => unit === 'token' || unit === ''
 
 export default function Pool() {
   const { pushToast } = useLive()
+  const [providers, setProviders] = useState<PoolProvider[]>([])
   const [lines, setLines] = useState<PoolLine[]>([])
   const [packs, setPacks] = useState<PoolPack[]>([])
+  const [activeTab, setActiveTab] = useState('all')
   const [editingLine, setEditingLine] = useState<PoolLine | 'new' | null>(null)
   const [editingPack, setEditingPack] = useState<PoolPack | 'new' | null>(null)
 
   const load = useCallback(async () => {
     try {
-      const [lineRes, packRes] = await Promise.all([api.poolLines(), api.poolPacks()])
+      const [providerRes, lineRes, packRes] = await Promise.all([
+        api.poolProviders(), api.poolLines(), api.poolPacks(),
+      ])
+      setProviders(providerRes.providers)
       setLines(lineRes.lines)
       setPacks(packRes.packs)
     } catch (err) {
@@ -52,13 +83,46 @@ export default function Pool() {
 
   useEffect(() => { void load() }, [load])
 
-  const readyCount = lines.filter((l) => l.enabled && l.status === 'ready' && !l.packStopped).length
+  const registeredIds = useMemo(() => new Set(providers.map((p) => p.id)), [providers])
+  const orphanLines = lines.filter((l) => !registeredIds.has(l.providerId))
+  const orphanPacks = packs.filter((p) => !registeredIds.has(p.providerId))
+
+  const tabs = useMemo(() => {
+    const list: { id: string; label: string; count: number }[] = [
+      { id: 'all', label: '全部', count: lines.length },
+    ]
+    for (const provider of providers) {
+      list.push({
+        id: provider.id, label: provider.name,
+        count: lines.filter((l) => l.providerId === provider.id).length
+          + packs.filter((p) => p.providerId === provider.id).length,
+      })
+    }
+    if (orphanLines.length > 0 || orphanPacks.length > 0) {
+      list.push({ id: 'other', label: '其他平台', count: orphanLines.length + orphanPacks.length })
+    }
+    return list
+  }, [providers, lines, packs, orphanLines, orphanPacks])
+
+  const readyCount = lines.filter((l) => l.enabled && l.status === 'ready' && !l.packStopped && l.modality === 'llm').length
   const coolingCount = lines.filter((l) => l.status === 'cooling' || l.status === 'exhausted').length
   const remaining = packs.reduce((sum, p) => sum + p.remainingTokens, 0)
   const urgentPacks = packs.filter((p) => p.urgent)
 
+  const visibleLines = activeTab === 'all'
+    ? lines
+    : activeTab === 'other'
+      ? orphanLines
+      : lines.filter((l) => l.providerId === activeTab)
+  const visiblePacks = activeTab === 'all'
+    ? packs
+    : activeTab === 'other'
+      ? orphanPacks
+      : packs.filter((p) => p.providerId === activeTab)
+  const activeProvider = providers.find((p) => p.id === activeTab) ?? null
+
   const move = async (line: PoolLine, dir: -1 | 1) => {
-    const ids = lines.map((l) => l.id)
+    const ids = visibleLines.map((l) => l.id)
     const at = ids.indexOf(line.id)
     const to = at + dir
     if (to < 0 || to >= ids.length) return
@@ -91,6 +155,21 @@ export default function Pool() {
     }
   }
 
+  const testLine = async (line: PoolLine, generate = false) => {
+    pushToast(`测通中：${line.label}…`, 'info')
+    try {
+      const result = await api.poolTestLine(line.id, generate)
+      if (result.ok) {
+        pushToast(`测通通过（${result.latencyMs}ms）：${result.summary}`, 'success')
+      } else {
+        pushToast(`测通失败：${result.summary}`, 'error')
+      }
+      void load()
+    } catch (err) {
+      pushToast(`测通失败：${(err as ApiError).message}`, 'error')
+    }
+  }
+
   const removePack = async (pack: PoolPack) => {
     try {
       await api.poolDeletePack(pack.id)
@@ -105,24 +184,54 @@ export default function Pool() {
     <div className="col" style={{ gap: 16 }}>
       <Panel tight>
         <div className="row" style={{ gap: 18 }}>
-          <Stat label="线路可用" value={`${readyCount}/${lines.length}`} color="var(--ok)" />
+          <Stat label="对话线路可用" value={`${readyCount}/${lines.filter((l) => l.modality === 'llm').length}`} color="var(--ok)" />
           <Stat label="冷却/用尽" value={coolingCount} color={coolingCount > 0 ? 'var(--warn)' : undefined} />
-          <Stat label="资源包预计余量" value={fmtTokens(remaining)} />
+          <Stat label="token 包预计余量" value={fmtTokens(remaining)} />
           <Stat label="紧迫包（14 天内到期）" value={urgentPacks.length} color={urgentPacks.length > 0 ? 'var(--accent)' : undefined} />
           <div className="spacer" />
           <Button size="sm" leading={<Icon name="refresh" size={13} />} onClick={() => { void load() }}>刷新</Button>
         </div>
       </Panel>
 
+      <Panel tight>
+        <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+          {tabs.map((tab) => (
+            <button
+              key={tab.id}
+              className={`btn sm ${activeTab === tab.id ? '' : 'ghost'}`}
+              onClick={() => setActiveTab(tab.id)}
+              style={activeTab === tab.id ? { background: 'var(--accent)', color: '#fff', borderColor: 'transparent' } : undefined}
+            >
+              {tab.label}
+              <span className="tiny" style={{ opacity: 0.75, marginLeft: 5 }}>{tab.count}</span>
+            </button>
+          ))}
+        </div>
+      </Panel>
+
+      {activeProvider && (
+        <ProviderCard
+          provider={activeProvider}
+          lines={lines.filter((l) => l.providerId === activeProvider.id)}
+          onChanged={load}
+          onTestLine={testLine}
+        />
+      )}
+
       <Panel lift>
         <SectionHead
-          title="线路（Key 池）"
-          sub="一条线路 = 平台 + Key + 模型；按优先级排队，快到期的资源包覆盖的线路自动优先"
+          title={activeTab === 'other' ? '线路（未登记平台的存量线路）' : '线路（Key 池）'}
+          sub="一条线路 = 平台 + Key + 模型；按优先级排队，快到期的资源包覆盖的线路自动优先。非对话线路不参与聊天调度"
           right={<Button size="sm" variant="primary" leading={<Icon name="plus" size={13} />} onClick={() => setEditingLine('new')}>新增线路</Button>}
         />
-        {lines.length === 0 && <EmptyState title="还没有线路" hint="先新增一条，或运行 waiyu-baodian 的迁移脚本导入" compact />}
+        {visibleLines.length === 0 && (
+          <EmptyState
+            title={activeTab === 'tencent-tokenhub' ? '已预留，待录入 Key 与模型清单' : '这个平台还没有线路'}
+            hint="先在上方配置平台统一 Key，再新增线路（Key 可留空继承平台）" compact
+          />
+        )}
         <div className="col" style={{ gap: 8 }}>
-          {lines.map((line, index) => (
+          {visibleLines.map((line, index) => (
             <LineRow
               key={line.id}
               line={line}
@@ -130,8 +239,9 @@ export default function Pool() {
               onEdit={() => setEditingLine(line)}
               onReset={() => { void resetLine(line) }}
               onDelete={() => { void removeLine(line) }}
+              onTest={() => { void testLine(line) }}
               first={index === 0}
-              last={index === lines.length - 1}
+              last={index === visibleLines.length - 1}
             />
           ))}
         </div>
@@ -139,13 +249,15 @@ export default function Pool() {
 
       <Panel lift>
         <SectionHead
-          title="资源包（token 额度）"
-          sub="余量按快照后的真实消耗估算（先到期先扣）；改总额 = 重新对齐控制台余量"
+          title="资源包（额度）"
+          sub="token 包按快照后的真实消耗估算（先到期先扣）；字符/分钟/小时/张数包先登记观测，不自动扣减、不参与停线"
           right={<Button size="sm" variant="primary" leading={<Icon name="plus" size={13} />} onClick={() => setEditingPack('new')}>新增资源包</Button>}
         />
-        {packs.length === 0 && <EmptyState title="还没有资源包" hint="把平台赠送的 token 包录入这里，调度会优先烧快到期的" compact />}
+        {visiblePacks.length === 0 && (
+          <EmptyState title="还没有资源包" hint="把平台赠送的额度包录入这里，调度会优先烧快到期的 token 包" compact />
+        )}
         <div className="col" style={{ gap: 8 }}>
-          {packs.map((pack) => (
+          {visiblePacks.map((pack) => (
             <PackRow key={pack.id} pack={pack} onEdit={() => setEditingPack(pack)} onDelete={() => { void removePack(pack) }} />
           ))}
         </div>
@@ -156,12 +268,16 @@ export default function Pool() {
       <LineModal
         key={String(editingLine === 'new' ? 'new' : editingLine?.id ?? 'closed')}
         target={editingLine}
+        providers={providers}
+        defaultProviderId={activeTab !== 'all' && activeTab !== 'other' ? activeTab : undefined}
         onClose={() => setEditingLine(null)}
         onSaved={() => { setEditingLine(null); void load() }}
       />
       <PackModal
         key={String(editingPack === 'new' ? 'new' : editingPack?.id ?? 'closed')}
         target={editingPack}
+        providers={providers}
+        defaultProviderId={activeTab !== 'all' && activeTab !== 'other' ? activeTab : undefined}
         onClose={() => setEditingPack(null)}
         onSaved={() => { setEditingPack(null); void load() }}
       />
@@ -178,20 +294,149 @@ function Stat({ label, value, color }: { label: string; value: string | number; 
   )
 }
 
+function ProviderCard({
+  provider, lines, onChanged, onTestLine,
+}: {
+  provider: PoolProvider
+  lines: PoolLine[]
+  onChanged: () => void
+  onTestLine: (line: PoolLine) => void
+}) {
+  const { pushToast } = useLive()
+  const [keyModal, setKeyModal] = useState(false)
+
+  const clearKey = async () => {
+    if (!window.confirm(`确认清除 ${provider.name} 的统一 Key？依赖它的线路将标为「缺 Key」并退出调度。`)) return
+    try {
+      await api.poolSetProviderKey(provider.id, '')
+      pushToast(`已清除 ${provider.name} 的统一 Key`, 'success')
+      onChanged()
+    } catch (err) {
+      pushToast((err as ApiError).message, 'error')
+    }
+  }
+
+  // 「测通平台 Key」= 对该平台任一对话线路跑一次最廉价探针
+  const probeLine = lines.find((l) => l.modality === 'llm' || l.modality === 'omni' || l.modality === '')
+  const reservedEmpty = lines.length === 0
+
+  return (
+    <Panel tight>
+      <div className="row" style={{ gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+        <strong style={{ fontSize: 13.5 }}>{provider.name}</strong>
+        <span className="chip outline" style={{ height: 18 }}>{provider.id}</span>
+        <span className="chip outline" style={{ height: 18 }}>{provider.protocol}</span>
+        <span className="mono tiny muted">{provider.baseUrl || '（未配置 Base URL）'}</span>
+        <span
+          className="chip outline"
+          style={{ height: 18, color: provider.hasKey ? 'var(--ok)' : 'var(--warn)' }}
+          title={provider.hasKey ? '已配置平台统一 Key（AES-256-GCM 密文落盘）' : '未配置平台统一 Key；线路需自带 Key'}
+        >
+          {provider.hasKey ? `统一 Key ${provider.keyMasked}` : '未配置统一 Key'}
+        </span>
+        <div className="spacer" />
+        <Button size="sm" onClick={() => setKeyModal(true)}>{provider.hasKey ? '更换统一 Key' : '设置统一 Key'}</Button>
+        {provider.hasKey && <Button size="sm" onClick={() => { void clearKey() }}>清除</Button>}
+        <Button
+          size="sm" variant="primary"
+          disabled={!provider.hasKey || !probeLine}
+          title={!provider.hasKey ? '先设置统一 Key' : probeLine ? `对 ${probeLine.label} 跑一次 chat 探针（≈1 token）` : '该平台还没有对话线路，先新增一条'}
+          onClick={() => { if (probeLine) onTestLine(probeLine) }}
+        >
+          测通平台 Key
+        </Button>
+      </div>
+      {reservedEmpty && (
+        <div className="tiny muted" style={{ marginTop: 8 }}>
+          此平台为预留位：先在右侧「设置统一 Key」粘贴平台 API Key（加密落盘），再新增线路与资源包即可接入。
+        </div>
+      )}
+
+      <KeyModal
+        key={keyModal ? 'key-modal-open' : 'key-modal-closed'}
+        open={keyModal}
+        provider={provider}
+        onClose={() => setKeyModal(false)}
+        onSaved={() => { setKeyModal(false); onChanged() }}
+      />
+    </Panel>
+  )
+}
+
+function KeyModal({
+  open, provider, onClose, onSaved,
+}: {
+  open: boolean
+  provider: PoolProvider
+  onClose: () => void
+  onSaved: () => void
+}) {
+  const { pushToast } = useLive()
+  const [apiKey, setApiKey] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const submit = async () => {
+    setBusy(true)
+    setError(null)
+    try {
+      await api.poolSetProviderKey(provider.id, apiKey.trim())
+      pushToast(apiKey.trim() ? `${provider.name} 统一 Key 已加密落盘` : `${provider.name} 统一 Key 已清除`, 'success')
+      onSaved()
+    } catch (err) {
+      setError((err as ApiError).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title={`${provider.name} · 平台统一 Key`}
+      footer={
+        <>
+          <Button onClick={onClose}>取消</Button>
+          <Button variant="primary" onClick={submit} disabled={!apiKey.trim()} loading={busy}>
+            {busy ? '保存中…' : '保存（加密落盘）'}
+          </Button>
+        </>
+      }
+    >
+      <div className="col" style={{ gap: 12 }}>
+        <Field
+          label="API Key" size="sm" value={apiKey} onChange={setApiKey}
+          placeholder={provider.hasKey ? `当前 ${provider.keyMasked}，粘贴新 Key 即轮换` : '粘贴平台 API Key'}
+        />
+        <div className="tiny muted">
+          明文只经过本机回环请求，落盘即为 AES-256-GCM 密文（v1: 前缀）；面板回显只给掩码。
+          该平台下未自带 Key 的线路会自动继承这里统一 Key；线路自带 Key 优先。
+          留空提交 = 清除统一 Key。
+        </div>
+        {error && <div className="alert-item critical"><span className="sev" />{error}</div>}
+      </div>
+    </Modal>
+  )
+}
+
 function LineRow({
-  line, onMove, onEdit, onReset, onDelete, first, last,
+  line, onMove, onEdit, onReset, onDelete, onTest, first, last,
 }: {
   line: PoolLine
   onMove: (dir: -1 | 1) => void
   onEdit: () => void
   onReset: () => void
   onDelete: () => void
+  onTest: () => void
   first: boolean
   last: boolean
 }) {
   const st = STATUS_STYLE[line.status] ?? { label: line.status, color: 'var(--ink-3)' }
+  const mod = MODALITY_STYLE[line.modality] ?? { label: line.modality || 'llm', color: 'var(--ink-3)' }
   const cooling = line.cooldownUntil && new Date(line.cooldownUntil) > new Date()
   const urgent = line.urgentExpiryMs > 0
+  const chatLine = line.modality === 'llm' || line.modality === 'omni' || line.modality === ''
   return (
     <div className="row" style={{ gap: 10, padding: '9px 12px', borderRadius: 12, background: 'var(--glass-lo)' }}>
       <div className="col" style={{ gap: 2, width: 46 }}>
@@ -201,30 +446,43 @@ function LineRow({
       <div className="col" style={{ gap: 2, minWidth: 0, flex: 1 }}>
         <div className="row" style={{ gap: 8 }}>
           <strong style={{ fontSize: 13 }}>{line.label || '(未命名)'}</strong>
+          <span className="chip outline" style={{ height: 18, color: mod.color }}>{mod.label}</span>
           <span className="chip outline" style={{ height: 18 }}>{line.providerId}</span>
           <span className="mono tiny muted">{line.model}</span>
           {!line.enabled && <span className="chip outline" style={{ height: 18, color: 'var(--ink-3)' }}>已停用</span>}
-          {line.packStopped && (
+          {line.keySource === 'none' && (
+            <span className="chip outline" style={{ height: 18, color: 'var(--crit)' }} title="线路与平台统一 Key 均为空，不参与调度">缺 Key</span>
+          )}
+          {line.keySource === 'provider' && (
+            <span className="chip outline" style={{ height: 18, color: 'var(--ok)' }} title="继承平台统一 Key">统一 Key</span>
+          )}
+          {line.packStopped && chatLine && (
             <span className="chip outline" style={{ height: 18, color: 'var(--crit)' }} title="该模型的显式资源包已全部过期/耗尽，线路停用以免掉进按量计费">
               包尽停线
             </span>
           )}
-          {urgent && (
+          {urgent && chatLine && (
             <span className="chip outline" style={{ height: 18, color: 'var(--accent)' }} title="有 14 天内到期且有余量的资源包，调度优先">
               紧迫优先
             </span>
           )}
         </div>
         <div className="tiny muted row" style={{ gap: 8, flexWrap: 'wrap' }}>
-          <span>{line.keyMasked || '未配 Key'}</span>
+          <span>{line.keySource === 'none' ? '未配 Key' : (line.keyMasked || '平台统一 Key')}</span>
           <span>优先级 {line.priority}</span>
           <span>成功 {line.successCount} / 失败 {line.failCount}</span>
           {cooling && <span style={{ color: 'var(--warn)' }}>冷却至 {relative(line.cooldownUntil!)}</span>}
           {line.lastError && <span style={{ color: 'var(--crit)' }}>{line.lastError}</span>}
           {!line.lastError && line.lastUsedAt && <span>上次使用 {relative(line.lastUsedAt)}</span>}
+          {line.lastTest && (
+            <span style={{ color: line.lastTest.ok ? 'var(--ok)' : 'var(--crit)' }} title={line.lastTest.summary}>
+              测通{line.lastTest.ok ? '通过' : '失败'} {line.lastTest.latencyMs}ms · {relative(line.lastTest.at)}
+            </span>
+          )}
         </div>
       </div>
       <span style={{ fontSize: 12, fontWeight: 600, color: st.color }}>{st.label}</span>
+      <button className="btn sm" onClick={onTest} title="跑一次该模态最廉价探针（image/3d 默认只验 Key）">测通</button>
       <button className="btn sm ghost" onClick={onEdit}>编辑</button>
       {(line.status !== 'ready' || line.failCount > 0) && <button className="btn sm" onClick={onReset}>恢复</button>}
       <button className="btn sm ghost" onClick={onDelete}>删除</button>
@@ -234,6 +492,8 @@ function LineRow({
 
 function PackRow({ pack, onEdit, onDelete }: { pack: PoolPack; onEdit: () => void; onDelete: () => void }) {
   const pct = pack.initialTokens > 0 ? Math.min(100, (pack.remainingTokens / pack.initialTokens) * 100) : 0
+  const observation = !isTokenUnit(pack.unit)
+  const unit = UNIT_LABEL[pack.unit] ?? pack.unit
   const barColor = pack.expired ? 'var(--ink-3)' : pack.remainingTokens === 0 ? 'var(--crit)' : pack.urgent ? 'var(--accent)' : 'var(--ok)'
   return (
     <div className="row" style={{ gap: 12, padding: '10px 12px', borderRadius: 12, background: 'var(--glass-lo)' }}>
@@ -241,6 +501,9 @@ function PackRow({ pack, onEdit, onDelete }: { pack: PoolPack; onEdit: () => voi
         <div className="row" style={{ gap: 8 }}>
           <strong style={{ fontSize: 13 }}>{pack.label}</strong>
           <span className="chip outline" style={{ height: 18 }}>{pack.providerId}</span>
+          <span className="chip outline" style={{ height: 18, color: observation ? '#f59e0b' : 'var(--accent)' }}>
+            {observation ? `按${unit} · 观测中` : '按 token'}
+          </span>
           <span className="mono tiny muted">{pack.model === '*' ? '所有基础模型' : pack.model}</span>
           {pack.expired && <span className="chip outline" style={{ height: 18, color: 'var(--ink-3)' }}>已过期</span>}
           {pack.urgent && <span className="chip outline" style={{ height: 18, color: 'var(--accent)' }}>紧迫（先烧）</span>}
@@ -251,13 +514,16 @@ function PackRow({ pack, onEdit, onDelete }: { pack: PoolPack; onEdit: () => voi
             <div style={{ width: `${pct}%`, height: '100%', borderRadius: 3, background: barColor, transition: 'width .4s ease' }} />
           </div>
           <span className="tiny mono muted" style={{ whiteSpace: 'nowrap' }}>
-            余 {fmtTokens(pack.remainingTokens)} / {fmtTokens(pack.initialTokens)}
+            余 {fmtTokens(pack.remainingTokens)} / {fmtTokens(pack.initialTokens)} {unit}
           </span>
         </div>
         <div className="tiny muted">
           {pack.expired
             ? '已于 ' + relative(pack.expiresAt) + ' 过期'
-            : `${pack.daysLeft} 天后到期（${relative(pack.expiresAt)}）· 已用 ${fmtTokens(pack.usedTokens)}（估算）`}
+            : `${pack.daysLeft} 天后到期（${relative(pack.expiresAt)}）`}
+          {observation
+            ? ' · 观测中：不自动扣减、不参与停线（P5 语音接入后转自动扣）'
+            : ` · 已用 ${fmtTokens(pack.usedTokens)}（估算）`}
           {pack.note ? ` · ${pack.note}` : ''}
         </div>
       </div>
@@ -267,14 +533,18 @@ function PackRow({ pack, onEdit, onDelete }: { pack: PoolPack; onEdit: () => voi
   )
 }
 
-function providerDefaultJsonMode(providerId: string): boolean {
-  return ['zhipu', 'dashscope', 'deepseek'].includes(providerId)
+function providerOptions(providers: PoolProvider[]) {
+  return providers.map((p) => ({ value: p.id, label: p.name, sublabel: p.protocol }))
 }
 
+const JSON_MODE_PROVIDERS = ['zhipu', 'aliyun-bailian', 'dashscope', 'deepseek']
+
 function LineModal({
-  target, onClose, onSaved,
+  target, providers, defaultProviderId, onClose, onSaved,
 }: {
   target: PoolLine | 'new' | null
+  providers: PoolProvider[]
+  defaultProviderId?: string
   onClose: () => void
   onSaved: () => void
 }) {
@@ -285,31 +555,46 @@ function LineModal({
   const [baseUrl, setBaseUrl] = useState('https://open.bigmodel.cn/api/paas/v4')
   const [model, setModel] = useState('')
   const [apiKey, setApiKey] = useState('')
+  const [modality, setModality] = useState('llm')
   const [priority, setPriority] = useState('')
   const [enabled, setEnabled] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
+  const options = providerOptions(providers)
+
   useEffect(() => {
     if (!target) return
+    const initialProvider = defaultProviderId ?? 'zhipu'
+    const initialBase = providers.find((p) => p.id === initialProvider)?.baseUrl ?? 'https://open.bigmodel.cn/api/paas/v4'
     if (isNew) {
-      setLabel(''); setProviderId('zhipu'); setBaseUrl('https://open.bigmodel.cn/api/paas/v4')
-      setModel(''); setApiKey(''); setPriority(''); setEnabled(true)
+      setLabel(''); setProviderId(initialProvider); setBaseUrl(initialBase)
+      setModel(''); setApiKey(''); setModality('llm'); setPriority(''); setEnabled(true)
     } else if (line) {
       setLabel(line.label); setProviderId(line.providerId); setBaseUrl(line.baseUrl)
-      setModel(line.model); setApiKey(''); setPriority(String(line.priority)); setEnabled(line.enabled)
+      setModel(line.model); setApiKey(''); setModality(line.modality || 'llm')
+      setPriority(String(line.priority)); setEnabled(line.enabled)
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [target, isNew, line])
+
+  const switchProvider = (id: string) => {
+    setProviderId(id)
+    if (isNew) {
+      const provider = providers.find((p) => p.id === id)
+      if (provider?.baseUrl) setBaseUrl(provider.baseUrl)
+    }
+  }
 
   const submit = async () => {
     setBusy(true)
     setError(null)
     try {
       if (isNew) {
-        await api.poolAddLine({ label, providerId, baseUrl, model, apiKey, priority: Number(priority) || undefined, enabled })
+        await api.poolAddLine({ label, providerId, baseUrl, model, apiKey, modality, priority: Number(priority) || undefined, enabled })
       } else if (line) {
         await api.poolPatchLine(line.id, {
-          label, providerId, baseUrl, model,
+          label, providerId, baseUrl, model, modality,
           ...(apiKey ? { apiKey } : {}),
           priority: Number(priority) || line.priority, enabled,
         })
@@ -330,7 +615,7 @@ function LineModal({
       footer={
         <>
           <Button onClick={onClose}>取消</Button>
-          <Button variant="primary" onClick={submit} disabled={!baseUrl || !model || (isNew && !apiKey)} loading={busy}>
+          <Button variant="primary" onClick={submit} disabled={!baseUrl || !model} loading={busy}>
             {busy ? '保存中…' : '保存'}
           </Button>
         </>
@@ -339,36 +624,43 @@ function LineModal({
       <div className="col" style={{ gap: 12 }}>
         <div className="row" style={{ gap: 10 }}>
           <div style={{ flex: 1, minWidth: 0 }}>
-            <Field label="名称" size="sm" value={label} onChange={setLabel} placeholder="智谱学习-1" />
+            <Field label="名称" size="sm" value={label} onChange={setLabel} placeholder="方舟 glm-5-4" />
           </div>
           <div style={{ flex: 1, minWidth: 0 }}>
             <Select
               label="平台" size="sm" value={providerId}
-              onChange={(v) => { setProviderId(v); if (isNew) setBaseUrl(v === 'zhipu' ? 'https://open.bigmodel.cn/api/paas/v4' : v === 'hunyuan' ? 'https://tokenhub.tencentmaas.com/v1' : baseUrl) }}
-              options={PROVIDERS} block matchWidth
+              onChange={(v) => switchProvider(String(v))}
+              options={options.length > 0 ? options : [{ value: 'zhipu', label: '智谱' }]} block matchWidth
             />
           </div>
         </div>
-        <Field label="Base URL" size="sm" value={baseUrl} onChange={setBaseUrl} placeholder="https://open.bigmodel.cn/api/paas/v4" />
         <div className="row" style={{ gap: 10 }}>
           <div style={{ flex: 1, minWidth: 0 }}>
-            <Field label="模型名" size="sm" value={model} onChange={setModel} placeholder="glm-4.5-air" />
+            <Field label="Base URL" size="sm" value={baseUrl} onChange={setBaseUrl} placeholder="https://ark.cn-beijing.volces.com/api/v3" />
+          </div>
+          <div style={{ width: 200 }}>
+            <Select label="模态" size="sm" value={modality} onChange={(v) => setModality(String(v))} options={MODALITY_OPTIONS} block matchWidth />
+          </div>
+        </div>
+        <div className="row" style={{ gap: 10 }}>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <Field label="模型名" size="sm" value={model} onChange={setModel} placeholder="Doubao-Seed-TTS-3.0" />
           </div>
           <div style={{ width: 120 }}>
             <Field label="优先级" size="sm" value={priority} onChange={setPriority} placeholder="自动" />
           </div>
         </div>
         <Field
-          label={isNew ? 'API Key' : `API Key（留空保持 ${line?.keyMasked ?? '原 Key'} 不变）`}
-          size="sm" value={apiKey} onChange={setApiKey} placeholder={isNew ? '粘贴平台 Key' : '不修改就别填'}
+          label={isNew ? 'API Key（可留空 = 继承平台统一 Key）' : `API Key（留空保持 ${line?.keyMasked ?? '原 Key'} 不变）`}
+          size="sm" value={apiKey} onChange={setApiKey} placeholder={isNew ? '留空则用平台统一 Key' : '不修改就别填'}
         />
         <label className="row" style={{ gap: 8, alignItems: 'center', cursor: 'pointer' }}>
           <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
           <span style={{ fontSize: 12.5 }}>启用（停用的线路不参与调度，但保留配置）</span>
         </label>
         <div className="tiny muted">
-          Key 以 AES-256-GCM 密文落盘（{providerDefaultJsonMode(providerId) ? '该平台默认支持 JSON 模式' : '该平台默认不支持 JSON 模式'}）。
-          明文只在本机回环内传输，不会出现在日志与导出里。
+          Key 以 AES-256-GCM 密文落盘；非对话模态（向量/语音/图像/3D）只用于面板管理与测通，不进入聊天调度。
+          {JSON_MODE_PROVIDERS.includes(providerId) ? '该平台默认支持 JSON 模式。' : ''}
         </div>
         {error && <div className="alert-item critical"><span className="sev" />{error}</div>}
       </div>
@@ -377,9 +669,11 @@ function LineModal({
 }
 
 function PackModal({
-  target, onClose, onSaved,
+  target, providers, defaultProviderId, onClose, onSaved,
 }: {
   target: PoolPack | 'new' | null
+  providers: PoolProvider[]
+  defaultProviderId?: string
   onClose: () => void
   onSaved: () => void
 }) {
@@ -388,6 +682,8 @@ function PackModal({
   const [label, setLabel] = useState('')
   const [providerId, setProviderId] = useState('zhipu')
   const [model, setModel] = useState('')
+  const [unit, setUnit] = useState('token')
+  const [modality, setModality] = useState('llm')
   const [initialTokens, setInitialTokens] = useState('')
   const [expiresAt, setExpiresAt] = useState('')
   const [note, setNote] = useState('')
@@ -396,16 +692,28 @@ function PackModal({
 
   useEffect(() => {
     if (!target) return
+    const initialProvider = defaultProviderId ?? 'zhipu'
     if (isNew) {
-      setLabel(''); setProviderId('zhipu'); setModel(''); setInitialTokens(''); setExpiresAt(''); setNote('')
+      setLabel(''); setProviderId(initialProvider); setModel('')
+      setUnit('token'); setModality('llm'); setInitialTokens(''); setExpiresAt(''); setNote('')
     } else if (pack) {
       setLabel(pack.label); setProviderId(pack.providerId)
       setModel(pack.model === '*' ? '' : pack.model)
+      setUnit(pack.unit || 'token'); setModality(pack.modality || 'llm')
       setInitialTokens(String(pack.initialTokens))
       setExpiresAt(pack.expiresAt.slice(0, 10))
       setNote(pack.note)
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [target, isNew, pack])
+
+  const pickUnit = (next: string) => {
+    setUnit(next)
+    const map: Record<string, string> = {
+      char: 'tts', second: 'asr', minute: 'tts', image: 'image',
+    }
+    if (map[next] && (modality === 'llm' || modality === '')) setModality(map[next])
+  }
 
   const submit = async () => {
     setBusy(true)
@@ -414,6 +722,7 @@ function PackModal({
       const payload = {
         label, providerId,
         model: model.trim() || '*',
+        unit, modality,
         initialTokens: Number(initialTokens.replace(/[,_\s]/g, '')),
         expiresAt,
         note,
@@ -427,6 +736,8 @@ function PackModal({
       setBusy(false)
     }
   }
+
+  const unitLabel = UNIT_LABEL[unit] ?? unit
 
   return (
     <Modal
@@ -445,31 +756,43 @@ function PackModal({
       <div className="col" style={{ gap: 12 }}>
         <div className="row" style={{ gap: 10 }}>
           <div style={{ flex: 1, minWidth: 0 }}>
-            <Field label="资源包名称" size="sm" value={label} onChange={setLabel} placeholder="新用户礼包 · glm-5.3-flash" />
+            <Field label="资源包名称" size="sm" value={label} onChange={setLabel} placeholder="方舟试用 · Doubao-Seed-TTS-3.0" />
           </div>
           <div style={{ width: 150 }}>
-            <Select label="所属平台" size="sm" value={providerId} onChange={setProviderId} options={PROVIDERS} block matchWidth />
+            <Select
+              label="所属平台" size="sm" value={providerId}
+              onChange={(v) => setProviderId(String(v))}
+              options={providerOptions(providers).length > 0 ? providerOptions(providers) : [{ value: 'zhipu', label: '智谱' }]} block matchWidth
+            />
           </div>
         </div>
         <div className="row" style={{ gap: 10 }}>
           <div style={{ flex: 1, minWidth: 0 }}>
-            <Field label="适用模型（留空 = 该平台所有按量基础模型）" size="sm" value={model} onChange={setModel} placeholder="glm-5.3-flash" />
+            <Field label="适用模型（留空 = 该平台所有按量基础模型）" size="sm" value={model} onChange={setModel} placeholder="qwen3.8-max" />
           </div>
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <Field label="总额（token）" size="sm" value={initialTokens} onChange={setInitialTokens} placeholder="5000000" />
+          <div style={{ width: 170 }}>
+            <Select label="额度单位" size="sm" value={unit} onChange={(v) => pickUnit(String(v))} options={UNIT_OPTIONS} block matchWidth />
           </div>
         </div>
         <div className="row" style={{ gap: 10 }}>
           <div style={{ flex: 1, minWidth: 0 }}>
-            <Field label="到期日期" size="sm" value={expiresAt} onChange={setExpiresAt} placeholder="2026-12-05" />
+            <Field label={`总额（${unitLabel}）`} size="sm" value={initialTokens} onChange={setInitialTokens} placeholder="500000" />
+          </div>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <Field label="模态" size="sm" value={modality} onChange={setModality} placeholder="llm" />
+          </div>
+        </div>
+        <div className="row" style={{ gap: 10 }}>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <Field label="到期日期" size="sm" value={expiresAt} onChange={setExpiresAt} placeholder="2027-06-03" />
           </div>
           <div style={{ flex: 2, minWidth: 0 }}>
-            <Field label="备注" size="sm" value={note} onChange={setNote} placeholder="适用于 glm-5.3-flash 模型" />
+            <Field label="备注" size="sm" value={note} onChange={setNote} placeholder="试用期半年，2026-12-03 起" />
           </div>
         </div>
         <div className="tiny muted">
-          余量按「快照后的真实消耗」估算，平台控制台才是权威值；在其他系统烧掉的 token 这里看不到——
-          把控制台最新余量填进「总额」即可重新对齐（快照基点会重置为现在）。
+          token 包：余量按「快照后的真实消耗」估算（先到期先扣），把控制台最新余量填进「总额」可重新对齐。
+          非 token 包（字符/秒/分钟/张）：先登记观测——只显示余量与到期倒计时，不自动扣减、不参与停线；P5 语音接入后转自动扣。
         </div>
         {error && <div className="alert-item critical"><span className="sev" />{error}</div>}
       </div>

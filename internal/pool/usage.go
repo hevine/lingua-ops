@@ -32,6 +32,11 @@ type UsageRecord struct {
 	// Kind is the feature that burned the tokens (read/listen/grammar/…), so
 	// the panel can answer "which feature is expensive" next to "which project".
 	Kind string `json:"kind,omitempty"`
+	// Unit + Amount are the P5 reservation for non-token usage (char/second/
+	// minute/image/request). P4 only records them; deduction comes with the
+	// voice integration.
+	Unit   string `json:"unit,omitempty"`
+	Amount int64  `json:"amount,omitempty"`
 }
 
 func (r UsageRecord) totalTokens() int64 { return r.PromptTokens + r.CompletionTokens }

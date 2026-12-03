@@ -221,9 +221,11 @@ func packCovers(pack Pack, providerID, model string) bool {
 	return pack.ProviderID == providerID && (pack.Model == "*" || pack.Model == model)
 }
 
-// allocateUsed spreads post-snapshot consumption across packs, earliest expiry
-// first (先到期先扣). One usage record drains one pack at a time; overflow spills
-// to the next covering pack. Records must be in chronological order.
+// allocateUsed spreads post-snapshot consumption across TOKEN packs, earliest
+// expiry first (先到期先扣). One usage record drains one pack at a time; overflow
+// spills to the next covering pack. Records must be in chronological order.
+// Non-token packs (char/minute/hour/…) are observation-only: they never take
+// usage until P5 wires unit reporting.
 func allocateUsed(packs []Pack, records []UsageRecord, now time.Time) map[string]int64 {
 	used := make(map[string]int64, len(packs))
 	for _, pack := range packs {
@@ -239,6 +241,9 @@ func allocateUsed(packs []Pack, records []UsageRecord, now time.Time) map[string
 		}
 		var candidates []Pack
 		for _, pack := range packs {
+			if !isTokenUnit(pack) {
+				continue
+			}
 			if pack.Enabled &&
 				!record.Ts.Before(pack.SnapshotAt) &&
 				pack.ExpiresAt.After(record.Ts) &&
@@ -282,13 +287,14 @@ func earliestSnapshot(packs []Pack) time.Time {
 	return earliest
 }
 
-// urgentExpiryMs: the earliest expiry among urgent packs (enabled, not expired,
-// remainder > 0, within 14 days) covering this model on this provider. Zero
-// means "no urgency" — those lines keep the operator's priority order.
+// urgentExpiryMs: the earliest expiry among urgent token packs (enabled, not
+// expired, remainder > 0, within 14 days) covering this model on this provider.
+// Zero means "no urgency" — those lines keep the operator's priority order.
+// Non-token packs never create urgency (observation-only).
 func urgentExpiryMs(packs []PackView, providerID, model string, now time.Time) int64 {
 	var earliest int64
 	for _, view := range packs {
-		if !view.Urgent {
+		if !view.Urgent || !isTokenUnit(view.Pack) {
 			continue
 		}
 		if !packCovers(view.Pack, providerID, model) {
@@ -301,10 +307,11 @@ func urgentExpiryMs(packs []PackView, providerID, model string, now time.Time) i
 	return earliest
 }
 
-// modelPackStopped: when every EXPLICIT pack of a model (no '*') is expired /
-// drained / disabled, that model's lines stop being dispatched — continuing
-// would fall into pay-as-you-go billing. The universal pack ('*') cannot prove
-// platform ownership, so it only participates in display and urgency ordering.
+// modelPackStopped: when every EXPLICIT token pack of a model (no '*') is
+// expired / drained / disabled, that model's lines stop being dispatched —
+// continuing would fall into pay-as-you-go billing. The universal pack ('*')
+// cannot prove platform ownership, so it only participates in display and
+// urgency ordering. Non-token packs are observation-only and never stop lines.
 func modelPackStopped(packs []PackView, model string, now time.Time) bool {
 	if model == "" || model == "*" {
 		return false
@@ -312,7 +319,7 @@ func modelPackStopped(packs []PackView, model string, now time.Time) bool {
 	alive := false
 	seen := false
 	for _, view := range packs {
-		if view.Model != model {
+		if view.Model != model || !isTokenUnit(view.Pack) {
 			continue
 		}
 		seen = true
@@ -352,23 +359,28 @@ func (m *Module) Dispatch(profile RunProfile, exclude map[string]bool) (lines []
 	}
 
 	// Base order: priority asc, createdAt asc (the operator's ordering).
+	// Chat dispatch only sees LLM lines (P4): other modalities (embedding /
+	// tts / asr / image / 3d / omni) are managed + probed from the panel and
+	// will be wired into voice scheduling in P5. Legacy lines with no
+	// modality recorded default to llm.
 	base := make([]dispatchLine, 0, len(m.state.Lines))
 	for _, line := range m.state.Lines {
-		if !line.Enabled || line.KeyCipher == "" {
+		if !line.Enabled || line.Modality != ModalityLLM && line.Modality != "" {
 			continue
 		}
 		if exclude[line.ID] {
 			continue
 		}
-		if effectiveStatus(line, now) != StatusReady {
-			continue
-		}
-		plain, err := Open(m.key, line.KeyCipher)
+		// Key resolution: line key first, then the provider-unified key.
+		plain, err := m.resolveLineKey(line)
 		if err != nil || plain == "" {
 			continue
 		}
+		if effectiveStatus(line, true, now) != StatusReady {
+			continue
+		}
 		base = append(base, dispatchLine{
-			candidate: candidateOf(line, plain),
+			candidate: candidateOf(line, plain, m.providerProtocol(line.ProviderID)),
 			stopped:   modelPackStopped(packs, line.Model, now),
 			priority:  line.Priority,
 			createdAt: line.CreatedAt,
