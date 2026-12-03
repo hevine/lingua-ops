@@ -23,7 +23,7 @@
 
 | ID | 任务 | 负责人（工具） | 状态 | 验收标准 | 产出位置 | 依赖 |
 |---|---|---|---|---|---|---|
-| R-005 | 服务台一键全部启动 / 全部停止 | Trae | 待验收 | 新增 POST /api/services/start-all 与 stop-all，返回逐服务结果（started/stopped/skipped/failed）；managed 服务按依赖序启动、逆序停止；observed 服务跳过不报错；单服务启停回归正常；前端服务页提供「全部启动 / 全部停止」按钮；go test 全绿；curl 实测通过 | `feat/R-005-batch-start-stop` | — |
+| R-005 | 服务台一键全部启动 / 全部停止 | Trae | 已验收 | 新增 POST /api/services/start-all 与 stop-all，返回逐服务结果（started/stopped/skipped/failed）；managed 服务按依赖序启动、逆序停止；observed 服务跳过不报错；单服务启停回归正常；前端服务页提供「全部启动 / 全部停止」按钮；go test 全绿；curl 实测通过 | `feat/R-005-batch-start-stop` @ `d48ce12`（已合入 main） | — |
 
 ---
 
