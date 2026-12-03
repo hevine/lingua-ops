@@ -185,6 +185,98 @@ func failSummary(status int, body []byte, err error) string {
 
 // ---- probes ------------------------------------------------------------------
 
+// arkVoiceBase：方舟语音模型（Seed-TTS / Seed-ASR）不在 ark 域名上，而是走
+// 豆包语音网关，鉴权用 X-Api-Key + X-Api-Resource-Id（官方文档
+// ark.volcengine.com/docs/agent-plan-enterprise-voice-model，2026-11 版）。
+// 线路的 model 字段继续存人读模型名，探针负责映射成资源 ID。
+const arkVoiceBase = "https://openspeech.bytedance.com"
+
+// arkTTSResourceID maps a line's model name to the X-Api-Resource-Id for TTS.
+// 官方文档只公布 seed-tts-2.0（Agent Plan）；试用包的 Seed-TTS-3.0 资源 ID 未公
+// 开，按命名规律给候选列表逐个试（鉴权失败不计费，"未授权"类错误换下一个）。
+func arkTTSResourceCandidates(model string) []string {
+	lower := strings.ToLower(model)
+	switch {
+	case strings.Contains(lower, "seed-tts-3"), strings.Contains(lower, "tts-3.0"):
+		return []string{"seed-tts-3.0", "doubao-seed-tts-3.0", "seed-tts-2.0"}
+	default:
+		return []string{"seed-tts-2.0"}
+	}
+}
+
+// arkASRResourceID: 流式语音识别 2.0 → volc.seedasr.sauc.duration（官方文档），
+// 录音文件识别 2.0 → volc.seedasr.auc（豆包语音官方文档 6561/1354868）。
+func arkASRResourceID(model string) string {
+	if strings.Contains(model, "录音文件") {
+		return "volc.seedasr.auc"
+	}
+	return "volc.seedasr.sauc.duration"
+}
+
+// arkSpeechPost posts JSON to the openspeech gateway with X-Api-Key auth.
+// X-Api-Request-Id / X-Api-Sequence 为网关必填头（缺了报 45000000）。
+func arkSpeechPost(url, key, resourceID string, payload any) (int, []byte, error) {
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return 0, nil, err
+	}
+	req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(raw))
+	if err != nil {
+		return 0, nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Api-Key", key)
+	req.Header.Set("X-Api-Resource-Id", resourceID)
+	req.Header.Set("X-Api-Request-Id", newID())
+	req.Header.Set("X-Api-Sequence", "-1")
+	res, err := probeHTTP.Do(req)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer res.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(res.Body, 64*1024))
+	if err != nil {
+		return res.StatusCode, nil, err
+	}
+	return res.StatusCode, body, nil
+}
+
+// judgeTTSChunks parses the chunked JSON lines of the unidirectional TTS
+// response: {"code":0,"data":"<base64>"} 音频块，终态 code=20000000。
+func judgeTTSChunks(body []byte, resourceID string) (bool, string) {
+	gotAudio := false
+	lastMsg := ""
+	for _, line := range strings.Split(string(body), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		var chunk struct {
+			Code    int    `json:"code"`
+			Message string `json:"message"`
+			Data    string `json:"data"`
+		}
+		if err := json.Unmarshal([]byte(line), &chunk); err != nil {
+			continue
+		}
+		switch {
+		case chunk.Code == 0 && chunk.Data != "":
+			gotAudio = true
+		case chunk.Code == 20000000:
+			// 终态成功码
+		case chunk.Code != 0 && chunk.Message != "":
+			lastMsg = chunk.Message
+		}
+	}
+	if gotAudio {
+		return true, fmt.Sprintf("200 · TTS 探针通过（resource=%s · 合成 2 字符）", resourceID)
+	}
+	if lastMsg != "" {
+		return false, fmt.Sprintf("resource=%s · %s", resourceID, lastMsg)
+	}
+	return false, fmt.Sprintf("resource=%s · 响应无音频块 · %s", resourceID, trimBody(body, 200))
+}
+
 // probeChat: the cheapest possible conversation turn.
 func probeChat(c Candidate) (bool, string) {
 	status, body, err := postJSON(
@@ -217,29 +309,48 @@ func probeEmbedding(c Candidate) (bool, string) {
 	return true, "200 · embedding 探针通过（1 条短文本）"
 }
 
-// probeTTS synthesizes ≤10 characters. Ark uses its unidirectional streaming
-// TTS endpoint; OpenAI-shaped platforms use /audio/speech.
+// probeTTS synthesizes ≤10 characters. Ark voice models go through the
+// openspeech gateway (X-Api-Key + X-Api-Resource-Id); OpenAI-shaped platforms
+// use /audio/speech.
 func probeTTS(c Candidate) (bool, string) {
-	var url string
-	var payload map[string]any
 	if c.Protocol == ProtocolArk {
-		url = strings.TrimRight(c.BaseURL, "/") + "/tts/unidirectional"
-		payload = map[string]any{
-			"user":  map[string]string{"uid": "lingua-ops-probe"},
-			"model": map[string]string{"name": c.Model},
+		payload := map[string]any{
 			"req_params": map[string]any{
 				"text":    "你好",
-				"speaker": "zh_female_tianmeixiaoyuan_moon_bigtts",
-				"audio_params": map[string]string{"format": "mp3"},
+				"speaker": "zh_female_vv_uranus_bigtts",
+				"audio_params": map[string]any{"format": "mp3", "sample_rate": 24000},
 			},
 		}
-	} else {
-		url = strings.TrimRight(c.BaseURL, "/") + "/audio/speech"
-		payload = map[string]any{
-			"model": c.Model, "input": "你好", "voice": "longxiaochun", "response_format": "mp3",
+		var lastSummary string
+		for _, resourceID := range arkTTSResourceCandidates(c.Model) {
+			status, body, err := arkSpeechPost(
+				arkVoiceBase+"/api/v3/plan/tts/unidirectional", c.APIKey, resourceID, payload)
+			if err != nil {
+				return false, failSummary(0, body, err)
+			}
+			if status != 200 {
+				// 403 + 45000030 = 该资源未授予此 Key：换下一个候选资源 ID
+				if status == 403 && strings.Contains(string(body), "45000030") {
+					lastSummary = fmt.Sprintf("资源 %s 未授予该 Key（403）", resourceID)
+					continue
+				}
+				return false, fmt.Sprintf("HTTP %d · resource=%s · %s", status, resourceID, trimBody(body, 200))
+			}
+			// 响应是分块 JSON 行：{"code":0,"data":"<base64音频>"}，终态 code=20000000
+			ok, summary := judgeTTSChunks(body, resourceID)
+			if ok {
+				return true, summary
+			}
+			// 200 但业务错误（如 45000010 授权获取失败）：资源存在、后端拒绝，直接报告
+			return false, summary
 		}
+		return false, "所有候选资源 ID 均未授予该 Key · " + lastSummary
 	}
-	status, body, err := postJSON(url, c.APIKey, payload)
+	status, body, err := postJSON(
+		strings.TrimRight(c.BaseURL, "/")+"/audio/speech", c.APIKey,
+		map[string]any{
+			"model": c.Model, "input": "你好", "voice": "longxiaochun", "response_format": "mp3",
+		})
 	if err != nil {
 		return false, failSummary(0, body, err)
 	}
@@ -249,8 +360,30 @@ func probeTTS(c Candidate) (bool, string) {
 	return true, "200 · TTS 探针通过（合成 2 字符）"
 }
 
-// probeASR transcribes ~1 second of generated silence (≈1–2s of quota).
+// probeASR: Ark voice models validate via the openspeech query endpoint —
+// zero quota (查询一个不存在的任务 ID：鉴权失败=401/403，鉴权通过=任务不存在)。
+// The streaming APIs themselves are WebSocket-only (P5 接入时实现)；
+// OpenAI-shaped platforms keep the multipart transcription probe.
 func probeASR(c Candidate) (bool, string) {
+	if c.Protocol == ProtocolArk {
+		resourceID := arkASRResourceID(c.Model)
+		status, body, err := arkSpeechPost(
+			arkVoiceBase+"/api/v3/auc/bigmodel/query", c.APIKey, resourceID,
+			map[string]any{},
+		)
+		_ = body
+		if err != nil {
+			return false, "请求失败：" + err.Error()
+		}
+		if status == 401 || status == 403 {
+			return false, fmt.Sprintf("HTTP %d · Key 无效或无权限（resource=%s）", status, resourceID)
+		}
+		if status == 200 {
+			return true, fmt.Sprintf("200 · ASR 鉴权通过（resource=%s，任务查询零额度；流式/转写能力 P5 接入实测）", resourceID)
+		}
+		return false, fmt.Sprintf("HTTP %d · resource=%s · %s", status, resourceID, trimBody(body, 160))
+	}
+
 	var buf bytes.Buffer
 	writer := multipart.NewWriter(&buf)
 	_ = writer.WriteField("model", c.Model)
