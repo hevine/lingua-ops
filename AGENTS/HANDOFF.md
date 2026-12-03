@@ -55,7 +55,7 @@ git worktree add ../proj-qoder -b refactor/T-002-export-layer
 ---
 
 ### [R-006] 模型池 P0：治理台收编线路/资源包 + 迁移完成
-- 状态：已交付（待验收）
+- 状态：已验收（用户确认后合并：lingua-ops main @ `9907a7b`；baodian main @ `99bdf28`）
 - 上游：用户（SPEC：waiyu-baodian `docs/POOL-GOVERNANCE-DESIGN.md`，D-005）→ 下游：Trae（已完成）；P1 接入仍归 Trae
 - 分支 / 工作区：lingua-ops `feat/R-006-pool-governance` @ `489623f`（Go 侧）+ `7ac6c57`（面板）；waiyu-baodian `feat/R-006-pool-migrate` @ `4d0d088`（迁移脚本）
 - 契约
