@@ -1,6 +1,6 @@
 import type {
   Alert, BatchResult, DispatchResponse, EventItem, Graph, LogsResponse, Meta, Overview, PoolLine,
-  PoolPack, PoolProject, PoolStats, Release, Sample, ServiceDetail, ServiceView,
+  PoolPack, PoolProject, PoolProvider, PoolStats, PoolTestResult, Release, Sample, ServiceDetail, ServiceView,
 } from './types'
 
 const BASE = (import.meta.env.VITE_API_BASE as string | undefined) ?? ''
@@ -103,6 +103,16 @@ export const api = {
     request<ServiceView>(`/api/services/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
   deleteService: (id: string) => request<{ deleted: boolean }>(`/api/services/${id}`, { method: 'DELETE' }),
   // ---- 模型池（面板编辑入口；dispatch/usage/failure 走项目令牌，不经面板） ----
+  poolProviders: () => request<{ providers: PoolProvider[] }>('/api/pool/providers'),
+  poolAddProvider: (body: Record<string, unknown>) =>
+    request<PoolProvider>('/api/pool/providers', { method: 'POST', body: JSON.stringify(body) }),
+  poolPatchProvider: (id: string, body: Record<string, unknown>) =>
+    request<PoolProvider>(`/api/pool/providers/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  poolSetProviderKey: (id: string, apiKey: string) =>
+    request<PoolProvider>(`/api/pool/providers/${id}/key`, { method: 'PUT', body: JSON.stringify({ apiKey }) }),
+  poolDeleteProvider: (id: string) => request<{ deleted: boolean }>(`/api/pool/providers/${id}`, { method: 'DELETE' }),
+  poolTestLine: (id: string, generate = false) =>
+    request<PoolTestResult>(`/api/pool/lines/${id}/test`, { method: 'POST', body: JSON.stringify({ generate }) }),
   poolLines: () => request<{ lines: PoolLine[] }>('/api/pool/lines'),
   poolAddLine: (body: Record<string, unknown>) =>
     request<PoolLine>('/api/pool/lines', { method: 'POST', body: JSON.stringify(body) }),

@@ -12,6 +12,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -48,11 +49,17 @@ func NewAPI(mod *Module, apiToken string, logger *slog.Logger) *API {
 	mux.HandleFunc("POST /api/pool/failure", a.failure)
 
 	// admin endpoints (panel)
+	mux.HandleFunc("GET /api/pool/providers", a.admin(a.listProviders))
+	mux.HandleFunc("POST /api/pool/providers", a.admin(a.addProvider))
+	mux.HandleFunc("PATCH /api/pool/providers/{id}", a.admin(a.patchProvider))
+	mux.HandleFunc("PUT /api/pool/providers/{id}/key", a.admin(a.setProviderKey))
+	mux.HandleFunc("DELETE /api/pool/providers/{id}", a.admin(a.deleteProvider))
 	mux.HandleFunc("GET /api/pool/lines", a.admin(a.listLines))
 	mux.HandleFunc("POST /api/pool/lines", a.admin(a.addLine))
 	mux.HandleFunc("PATCH /api/pool/lines/{id}", a.admin(a.patchLine))
 	mux.HandleFunc("DELETE /api/pool/lines/{id}", a.admin(a.deleteLine))
 	mux.HandleFunc("POST /api/pool/lines/{id}/reset", a.admin(a.resetLine))
+	mux.HandleFunc("POST /api/pool/lines/{id}/test", a.admin(a.testLine))
 	mux.HandleFunc("POST /api/pool/lines/reorder", a.admin(a.reorderLines))
 	mux.HandleFunc("GET /api/pool/packs", a.admin(a.listPacks))
 	mux.HandleFunc("POST /api/pool/packs", a.admin(a.addPack))
@@ -146,6 +153,9 @@ type usageRequest struct {
 	LatencyMs        int64  `json:"latencyMs"`
 	OK               bool   `json:"ok"`
 	Kind             string `json:"kind"`
+	// Unit + Amount: P5 reservation for non-token usage; recorded, not deducted.
+	Unit   string `json:"unit"`
+	Amount int64  `json:"amount"`
 }
 
 func (a *API) usage(w http.ResponseWriter, r *http.Request) {
@@ -166,6 +176,7 @@ func (a *API) usage(w http.ResponseWriter, r *http.Request) {
 		Ts: time.Now(), Project: project, ProviderID: req.ProviderID, Model: req.Model,
 		KeyID: req.KeyID, PromptTokens: req.PromptTokens, CompletionTokens: req.CompletionTokens,
 		LatencyMs: req.LatencyMs, OK: req.OK, Kind: strings.TrimSpace(req.Kind),
+		Unit: strings.TrimSpace(req.Unit), Amount: req.Amount,
 	}
 	if err := a.mod.RecordUsage(record); err != nil {
 		httpx.Fail(w, r, err)
@@ -233,6 +244,105 @@ func (a *API) failure(w http.ResponseWriter, r *http.Request) {
 }
 
 // ---- admin endpoints (panel) -------------------------------------------------
+
+func (a *API) listProviders(w http.ResponseWriter, r *http.Request) {
+	httpx.OK(w, map[string]any{"providers": a.mod.ListProviderViews()})
+}
+
+func (a *API) addProvider(w http.ResponseWriter, r *http.Request) {
+	var input AddProviderInput
+	if err := decodeBody(r, &input); err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	view, err := a.mod.AddProvider(input)
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusCreated, httpx.Envelope{Data: view})
+}
+
+func (a *API) patchProvider(w http.ResponseWriter, r *http.Request) {
+	var patch PatchProviderInput
+	if err := decodeBody(r, &patch); err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	if err := a.mod.PatchProvider(r.PathValue("id"), patch); err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	for _, view := range a.mod.ListProviderViews() {
+		if view.ID == r.PathValue("id") {
+			httpx.OK(w, view)
+			return
+		}
+	}
+	httpx.Fail(w, r, apperr.NotFound("provider_not_found", "平台不存在: "+r.PathValue("id")))
+}
+
+// setProviderKey: the platform-unified key. Plaintext only crosses loopback in
+// the request body; what touches the disk is the sealed v1 blob. Empty body
+// key clears the key.
+func (a *API) setProviderKey(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		APIKey string `json:"apiKey"`
+	}
+	if err := decodeBody(r, &body); err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	if err := a.mod.SetProviderKey(r.PathValue("id"), body.APIKey); err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	for _, view := range a.mod.ListProviderViews() {
+		if view.ID == r.PathValue("id") {
+			httpx.OK(w, view)
+			return
+		}
+	}
+	httpx.Fail(w, r, apperr.NotFound("provider_not_found", "平台不存在: "+r.PathValue("id")))
+}
+
+func (a *API) deleteProvider(w http.ResponseWriter, r *http.Request) {
+	if err := a.mod.DeleteProvider(r.PathValue("id")); err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	httpx.OK(w, map[string]any{"deleted": true})
+}
+
+// testLine runs the modality probe. The result is persisted on the line and
+// mirrored into events.jsonl so the operator can audit every real call.
+func (a *API) testLine(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Generate bool `json:"generate"`
+	}
+	if r.ContentLength > 0 {
+		if err := decodeBody(r, &body); err != nil {
+			httpx.Fail(w, r, err)
+			return
+		}
+	} else {
+		defer r.Body.Close()
+	}
+	result, err := a.mod.TestLine(r.PathValue("id"), body.Generate)
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	if a.onEvent != nil {
+		severity, verdict := "info", "通过"
+		if !result.OK {
+			severity, verdict = "warning", "失败"
+		}
+		a.onEvent("pool.line.test", severity,
+			fmt.Sprintf("测通%s [%s] %s · %s", verdict, result.Modality, r.PathValue("id"), result.Summary))
+	}
+	httpx.OK(w, result)
+}
 
 func (a *API) listLines(w http.ResponseWriter, r *http.Request) {
 	httpx.OK(w, map[string]any{"lines": a.mod.ListLineViews()})

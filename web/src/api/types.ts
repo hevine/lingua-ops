@@ -244,6 +244,29 @@ export interface Meta {
 // ---- 模型池（治理台是数据权威） ----------------------------------------------
 
 export type LineStatus = 'ready' | 'cooling' | 'exhausted' | 'invalid'
+export type PoolModality = 'llm' | 'embedding' | 'tts' | 'asr' | 'image' | '3d' | 'omni'
+export type PoolUnit = 'token' | 'char' | 'second' | 'minute' | 'image' | 'request'
+
+export interface PoolProvider {
+  id: string
+  name: string
+  protocol: 'openai' | 'ark' | string
+  baseUrl: string
+  keyMasked: string
+  keyFingerprint: string
+  enabled: boolean
+  createdAt: string
+  updatedAt: string
+  hasKey: boolean
+}
+
+export interface PoolTestResult {
+  ok: boolean
+  modality: PoolModality | string
+  latencyMs: number
+  summary: string
+  at: string
+}
 
 export interface PoolLine {
   id: string
@@ -253,6 +276,7 @@ export interface PoolLine {
   model: string
   keyMasked: string
   keyFingerprint: string
+  modality: PoolModality | string
   jsonMode: boolean
   timeoutMs: number
   priority: number
@@ -264,9 +288,11 @@ export interface PoolLine {
   lastError: string
   lastErrorAt: string | null
   lastUsedAt: string | null
+  lastTest: PoolTestResult | null
   createdAt: string
   updatedAt: string
   hasKey: boolean
+  keySource: 'line' | 'provider' | 'none' | string
   packStopped: boolean
   urgentExpiryMs: number
 }
@@ -276,6 +302,8 @@ export interface PoolPack {
   label: string
   providerId: string
   model: string
+  unit: PoolUnit | string
+  modality: PoolModality | string
   initialTokens: number
   snapshotAt: string
   expiresAt: string

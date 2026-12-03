@@ -19,6 +19,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -27,6 +28,21 @@ import (
 	"github.com/pcxx/lingua-ops/internal/apperr"
 	"github.com/pcxx/lingua-ops/internal/config"
 )
+
+// Provider is a platform registration (multi-provider P4): one unified API key
+// per platform, sealed; lines may carry their own key and override it.
+type Provider struct {
+	ID             string    `json:"id"`
+	Name           string    `json:"name"`
+	Protocol       string    `json:"protocol"` // openai | ark
+	BaseURL        string    `json:"baseUrl"`
+	KeyCipher      string    `json:"keyCipher"`
+	KeyMasked      string    `json:"keyMasked"`
+	KeyFingerprint string    `json:"keyFingerprint"`
+	Enabled        bool      `json:"enabled"`
+	CreatedAt      time.Time `json:"createdAt"`
+	UpdatedAt      time.Time `json:"updatedAt"`
+}
 
 // Line is one callable route: a platform + a key + a model. Priority decides
 // the base order (smaller first); the scheduler may reshuffle around it.
@@ -39,29 +55,35 @@ type Line struct {
 	KeyCipher      string     `json:"keyCipher"`
 	KeyMasked      string     `json:"keyMasked"`
 	KeyFingerprint string     `json:"keyFingerprint"`
+	Modality       string     `json:"modality"` // llm | embedding | tts | asr | image | 3d | omni
 	JSONMode       bool       `json:"jsonMode"`
 	TimeoutMs      int        `json:"timeoutMs"`
 	Priority       int        `json:"priority"`
 	Enabled        bool       `json:"enabled"`
 	// Runtime state, persisted so a console restart does not lose cooldowns.
-	Status        string     `json:"status"` // ready | cooling | exhausted | invalid
-	CooldownUntil *time.Time `json:"cooldownUntil"`
-	FailCount     int        `json:"failCount"`
-	SuccessCount  int        `json:"successCount"`
-	LastError     string     `json:"lastError"`
-	LastErrorAt   *time.Time `json:"lastErrorAt"`
-	LastUsedAt    *time.Time `json:"lastUsedAt"`
-	CreatedAt     time.Time  `json:"createdAt"`
-	UpdatedAt     time.Time  `json:"updatedAt"`
+	Status        string      `json:"status"` // ready | cooling | exhausted | invalid
+	CooldownUntil *time.Time  `json:"cooldownUntil"`
+	FailCount     int         `json:"failCount"`
+	SuccessCount  int         `json:"successCount"`
+	LastError     string      `json:"lastError"`
+	LastErrorAt   *time.Time  `json:"lastErrorAt"`
+	LastUsedAt    *time.Time  `json:"lastUsedAt"`
+	LastTest      *TestResult `json:"lastTest,omitempty"`
+	CreatedAt     time.Time   `json:"createdAt"`
+	UpdatedAt     time.Time   `json:"updatedAt"`
 }
 
-// Pack is a token grant ("money", as opposed to lines which are "roads").
+// Pack is a resource grant ("money", as opposed to lines which are "roads").
 // Model "*" covers every pay-per-token base model of the provider.
+// Unit defaults to token; non-token units (char/second/minute/image/request)
+// are observation-only in P4: displayed and counted down, never auto-deducted.
 type Pack struct {
 	ID            string    `json:"id"`
 	Label         string    `json:"label"`
 	ProviderID    string    `json:"providerId"`
 	Model         string    `json:"model"`
+	Unit          string    `json:"unit"` // token(默认) | char | second | minute | image | request
+	Modality      string    `json:"modality"`
 	InitialTokens int64     `json:"initialTokens"`
 	SnapshotAt    time.Time `json:"snapshotAt"`
 	ExpiresAt     time.Time `json:"expiresAt"`
@@ -80,13 +102,14 @@ type Project struct {
 }
 
 type stateFile struct {
-	Version  int       `json:"version"`
-	Projects []Project `json:"projects"`
-	Lines    []Line    `json:"lines"`
-	Packs    []Pack    `json:"packs"`
+	Version   int        `json:"version"`
+	Providers []Provider `json:"providers"`
+	Projects  []Project  `json:"projects"`
+	Lines     []Line     `json:"lines"`
+	Packs     []Pack     `json:"packs"`
 }
 
-const stateVersion = 1
+const stateVersion = 2
 
 const (
 	StatusReady     = "ready"
@@ -94,6 +117,73 @@ const (
 	StatusExhausted = "exhausted"
 	StatusInvalid   = "invalid"
 )
+
+// Modalities and units (P4 multi-provider).
+const (
+	ModalityLLM       = "llm"
+	ModalityEmbedding = "embedding"
+	ModalityTTS       = "tts"
+	ModalityASR       = "asr"
+	ModalityImage     = "image"
+	Modality3D        = "3d"
+	ModalityOmni      = "omni"
+)
+
+var validModalities = map[string]bool{
+	ModalityLLM: true, ModalityEmbedding: true, ModalityTTS: true, ModalityASR: true,
+	ModalityImage: true, Modality3D: true, ModalityOmni: true,
+}
+
+var validUnits = map[string]bool{
+	"token": true, "char": true, "second": true, "minute": true, "image": true, "request": true,
+	"credit": true, // 平台积分（如腾讯 tokenHub 的 3D 积分包），只观测不扣减
+}
+
+// ProtocolOpenAI-compatible platforms speak /chat/completions; ark adds its own
+// TTS/ASR endpoints on top of the OpenAI-shaped core.
+const (
+	ProtocolOpenAI = "openai"
+	ProtocolArk    = "ark"
+)
+
+// defaultProviders are seeded on first boot / v1→v2 migration so the panel has
+// its platform tabs immediately (tencent-tokenhub is a reserved placeholder).
+func defaultProviders(now time.Time) []Provider {
+	return []Provider{
+		{ID: "zhipu", Name: "智谱", Protocol: ProtocolOpenAI, BaseURL: "https://open.bigmodel.cn/api/paas/v4", Enabled: true, CreatedAt: now, UpdatedAt: now},
+		{ID: "volcano-ark", Name: "火山方舟", Protocol: ProtocolArk, BaseURL: "https://ark.cn-beijing.volces.com/api/v3", Enabled: true, CreatedAt: now, UpdatedAt: now},
+		{ID: "aliyun-bailian", Name: "阿里云百炼", Protocol: ProtocolOpenAI, BaseURL: "https://dashscope.aliyuncs.com/compatible-mode/v1", Enabled: true, CreatedAt: now, UpdatedAt: now},
+		{ID: "tencent-tokenhub", Name: "腾讯 tokenHub", Protocol: ProtocolOpenAI, BaseURL: "https://tokenhub.tencentmaas.com/v1", Enabled: true, CreatedAt: now, UpdatedAt: now},
+	}
+}
+
+// normalizeV2 upgrades a freshly loaded state in place: legacy entries get
+// explicit modality/unit, missing providers are seeded. Returns true when the
+// state changed and must be persisted.
+func normalizeV2(s *stateFile, now time.Time) bool {
+	changed := false
+	if s.Providers == nil {
+		s.Providers = defaultProviders(now)
+		changed = true
+	}
+	for i := range s.Lines {
+		if s.Lines[i].Modality == "" {
+			s.Lines[i].Modality = ModalityLLM
+			changed = true
+		}
+	}
+	for i := range s.Packs {
+		if s.Packs[i].Unit == "" {
+			s.Packs[i].Unit = "token"
+			changed = true
+		}
+		if s.Packs[i].Modality == "" {
+			s.Packs[i].Modality = ModalityLLM
+			changed = true
+		}
+	}
+	return changed
+}
 
 // Module owns pool state and serves the /api/pool/ endpoints.
 type Module struct {
@@ -139,7 +229,10 @@ func (m *Module) loadState() error {
 	raw, err := os.ReadFile(m.statePath())
 	if err != nil {
 		if os.IsNotExist(err) {
-			m.state = stateFile{Version: stateVersion, Projects: []Project{}, Lines: []Line{}, Packs: []Pack{}}
+			m.state = stateFile{
+				Version: stateVersion, Providers: defaultProviders(time.Now()),
+				Projects: []Project{}, Lines: []Line{}, Packs: []Pack{},
+			}
 			return m.saveStateLocked()
 		}
 		return apperr.Wrap("pool_state_read", "无法读取模型池状态", err)
@@ -156,6 +249,11 @@ func (m *Module) loadState() error {
 	}
 	if file.Packs == nil {
 		file.Packs = []Pack{}
+	}
+	if normalizeV2(&file, time.Now()) {
+		if err := writeJSONAtomic(m.statePath(), file); err != nil {
+			return err
+		}
 	}
 	m.state = file
 	return nil
@@ -177,6 +275,17 @@ func (m *Module) mutate(fn func(*stateFile)) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	fn(&m.state)
+	return m.saveStateLocked()
+}
+
+// mutateErr is mutate for fns that can reject the change; a rejected change is
+// NOT persisted.
+func (m *Module) mutateErr(fn func(*stateFile) error) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := fn(&m.state); err != nil {
+		return err
+	}
 	return m.saveStateLocked()
 }
 
@@ -254,24 +363,207 @@ func (m *Module) ListProjects() []Project {
 	return out
 }
 
+// ---- providers (multi-platform registry) ------------------------------------
+
+// ProviderView is the panel-facing provider: no key material, only masks.
+type ProviderView struct {
+	Provider
+	HasKey bool `json:"hasKey"`
+}
+
+func (m *Module) ListProviderViews() []ProviderView {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]ProviderView, 0, len(m.state.Providers))
+	for _, p := range m.state.Providers {
+		view := ProviderView{Provider: p, HasKey: p.KeyCipher != ""}
+		view.KeyCipher = ""
+		out = append(out, view)
+	}
+	return out
+}
+
+// providerOf finds one provider by id (read lock held by caller).
+func (s *stateFile) providerOf(id string) *Provider {
+	for i := range s.Providers {
+		if s.Providers[i].ID == id {
+			return &s.Providers[i]
+		}
+	}
+	return nil
+}
+
+// AddProviderInput registers a platform. id must be a slug; protocol is
+// openai (default) or ark.
+type AddProviderInput struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Protocol string `json:"protocol"`
+	BaseURL string `json:"baseUrl"`
+	Enabled *bool  `json:"enabled"`
+}
+
+func (m *Module) AddProvider(input AddProviderInput) (ProviderView, error) {
+	input.ID = strings.ToLower(strings.TrimSpace(input.ID))
+	input.Name = strings.TrimSpace(input.Name)
+	input.BaseURL = strings.TrimRight(strings.TrimSpace(input.BaseURL), "/")
+	if input.ID == "" || !slugPattern.MatchString(input.ID) {
+		return ProviderView{}, apperr.Invalid("invalid_provider", "平台 ID 必填，只能用小写字母/数字/中划线")
+	}
+	if input.Name == "" {
+		return ProviderView{}, apperr.Invalid("invalid_provider", "请填写平台名称")
+	}
+	if input.Protocol == "" {
+		input.Protocol = ProtocolOpenAI
+	}
+	if input.Protocol != ProtocolOpenAI && input.Protocol != ProtocolArk {
+		return ProviderView{}, apperr.Invalid("invalid_provider", "protocol 只支持 openai / ark")
+	}
+	provider := Provider{
+		ID: input.ID, Name: input.Name, Protocol: input.Protocol, BaseURL: input.BaseURL,
+		Enabled: input.Enabled == nil || *input.Enabled,
+		CreatedAt: time.Now(), UpdatedAt: time.Now(),
+	}
+	err := m.mutate(func(s *stateFile) {
+		if s.providerOf(provider.ID) != nil {
+			return
+		}
+		s.Providers = append(s.Providers, provider)
+	})
+	if err != nil {
+		return ProviderView{}, err
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	found := m.state.providerOf(provider.ID)
+	if found == nil {
+		return ProviderView{}, apperr.Conflict("provider_exists", "平台已存在: "+provider.ID)
+	}
+	view := ProviderView{Provider: *found, HasKey: found.KeyCipher != ""}
+	view.KeyCipher = ""
+	return view, nil
+}
+
+// PatchProviderInput changes name / baseUrl / protocol / enabled.
+type PatchProviderInput struct {
+	Name     string `json:"name"`
+	Protocol string `json:"protocol"`
+	BaseURL  string `json:"baseUrl"`
+	Enabled  *bool  `json:"enabled"`
+}
+
+func (m *Module) PatchProvider(id string, patch PatchProviderInput) error {
+	baseURL := strings.TrimRight(strings.TrimSpace(patch.BaseURL), "/")
+	if patch.Protocol != "" && patch.Protocol != ProtocolOpenAI && patch.Protocol != ProtocolArk {
+		return apperr.Invalid("invalid_provider", "protocol 只支持 openai / ark")
+	}
+	return m.mutate(func(s *stateFile) {
+		provider := s.providerOf(id)
+		if provider == nil {
+			return
+		}
+		if strings.TrimSpace(patch.Name) != "" {
+			provider.Name = strings.TrimSpace(patch.Name)
+		}
+		if patch.Protocol != "" {
+			provider.Protocol = patch.Protocol
+		}
+		if baseURL != "" {
+			provider.BaseURL = baseURL
+		}
+		if patch.Enabled != nil {
+			provider.Enabled = *patch.Enabled
+		}
+		provider.UpdatedAt = time.Now()
+	})
+}
+
+// SetProviderKey seals the platform-unified key (empty string clears it).
+func (m *Module) SetProviderKey(id, plain string) error {
+	plain = strings.TrimSpace(plain)
+	var sealed, masked, fingerprint string
+	if plain != "" {
+		sealed, masked, fingerprint = Seal(m.key, plain), MaskSecret(plain), FingerprintSecret(plain)
+	}
+	var missing bool
+	err := m.mutate(func(s *stateFile) {
+		provider := s.providerOf(id)
+		if provider == nil {
+			missing = true
+			return
+		}
+		provider.KeyCipher, provider.KeyMasked, provider.KeyFingerprint = sealed, masked, fingerprint
+		provider.UpdatedAt = time.Now()
+	})
+	if missing {
+		return apperr.NotFound("provider_not_found", "平台不存在: "+id)
+	}
+	return err
+}
+
+func (m *Module) DeleteProvider(id string) error {
+	var referenced bool
+	err := m.mutate(func(s *stateFile) {
+		for _, line := range s.Lines {
+			if line.ProviderID == id {
+				referenced = true
+				return
+			}
+		}
+		for _, pack := range s.Packs {
+			if pack.ProviderID == id {
+				referenced = true
+				return
+			}
+		}
+		out := s.Providers[:0]
+		for _, provider := range s.Providers {
+			if provider.ID != id {
+				out = append(out, provider)
+			}
+		}
+		s.Providers = out
+	})
+	if referenced {
+		return apperr.Conflict("provider_in_use", "该平台仍有线路或资源包，先删除它们再删平台")
+	}
+	return err
+}
+
 // ---- lines -----------------------------------------------------------------
 
 // LineView is what the panel sees: no key material, only masks.
 type LineView struct {
 	Line
-	HasKey       bool `json:"hasKey"`
+	HasKey    bool   `json:"hasKey"`
+	KeySource string `json:"keySource"` // line | provider | none
 	PackStopped  bool `json:"packStopped"`
 	UrgentExpiry int64 `json:"urgentExpiryMs"` // unix ms of earliest urgent pack covering this model; 0 = none
+}
+
+// keySourceLocked resolves where a line's key comes from without decrypting:
+// the line's own key wins, then the provider-unified key. Empty = no key.
+func keySource(line Line, providers []Provider) string {
+	if line.KeyCipher != "" {
+		return "line"
+	}
+	for _, p := range providers {
+		if p.ID == line.ProviderID && p.KeyCipher != "" {
+			return "provider"
+		}
+	}
+	return "none"
 }
 
 func (m *Module) listLineViewsLocked(now time.Time) []LineView {
 	packs := m.packViewsLocked(now)
 	views := make([]LineView, 0, len(m.state.Lines))
 	for _, line := range m.state.Lines {
-		view := LineView{Line: cloneLine(line), HasKey: line.KeyCipher != ""}
+		source := keySource(line, m.state.Providers)
+		view := LineView{Line: cloneLine(line), HasKey: source != "none", KeySource: source}
 		view.KeyCipher = ""
 		view.PackStopped = modelPackStopped(packs, line.Model, now)
-		view.UrgentExpiry = urgentExpiryMs(packs, line.Model, line.ProviderID, now)
+		view.UrgentExpiry = urgentExpiryMs(packs, line.ProviderID, line.Model, now)
 		views = append(views, view)
 	}
 	sort.SliceStable(views, func(i, j int) bool {
@@ -291,6 +583,7 @@ func (m *Module) ListLineViews() []LineView {
 
 // ResolveLine returns the decrypted line configuration for one id. Used by the
 // panel's "test connection" and by dispatch; NOT affected by cooldown state.
+// Key resolution: line key first, then the provider-unified key.
 func (m *Module) ResolveLine(id string) (Candidate, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -298,16 +591,35 @@ func (m *Module) ResolveLine(id string) (Candidate, error) {
 		if line.ID != id {
 			continue
 		}
-		if line.KeyCipher == "" {
-			return Candidate{}, apperr.Conflict("line_no_key", "这条线路还没有配置 Key")
-		}
-		plain, err := Open(m.key, line.KeyCipher)
+		plain, err := m.resolveLineKey(line)
 		if err != nil {
-			return Candidate{}, apperr.Conflict("line_key_decrypt", "无法解密该线路的 Key，主密钥可能已更换")
+			return Candidate{}, err
 		}
-		return candidateOf(line, plain), nil
+		return candidateOf(line, plain, m.providerProtocol(line.ProviderID)), nil
 	}
 	return Candidate{}, apperr.NotFound("line_not_found", "线路不存在: "+id)
+}
+
+// resolveLineKey decrypts the effective key for a line (line override →
+// provider unified key). Caller must hold at least the read lock.
+func (m *Module) resolveLineKey(line Line) (string, error) {
+	cipher, source := line.KeyCipher, "线路"
+	if cipher == "" {
+		if provider := m.state.providerOf(line.ProviderID); provider != nil && provider.KeyCipher != "" {
+			cipher, source = provider.KeyCipher, "平台 "+provider.Name
+		}
+	}
+	if cipher == "" {
+		return "", apperr.Conflict("line_no_key", "这条线路还没有配置 Key（线路与平台统一 Key 均为空）")
+	}
+	plain, err := Open(m.key, cipher)
+	if err != nil {
+		return "", apperr.Conflict("line_key_decrypt", "无法解密"+source+"的 Key，主密钥可能已更换")
+	}
+	if plain == "" {
+		return "", apperr.Conflict("line_no_key", source+"的 Key 为空")
+	}
+	return plain, nil
 }
 
 // Candidate is a decrypted line ready to be called.
@@ -318,27 +630,41 @@ type Candidate struct {
 	BaseURL    string `json:"baseUrl"`
 	APIKey     string `json:"apiKey"`
 	Model      string `json:"model"`
+	Modality   string `json:"modality"`
+	Protocol   string `json:"protocol"`
 	JSONMode   bool   `json:"jsonMode"`
 	TimeoutMs  int    `json:"timeoutMs"`
 	LastError  string `json:"lastError,omitempty"`
 }
 
-func candidateOf(line Line, apiKey string) Candidate {
+func candidateOf(line Line, apiKey, protocol string) Candidate {
 	return Candidate{
 		KeyID: line.ID, Label: line.Label, ProviderID: line.ProviderID,
 		BaseURL: line.BaseURL, APIKey: apiKey, Model: line.Model,
+		Modality: line.Modality, Protocol: protocol,
 		JSONMode: line.JSONMode, TimeoutMs: line.TimeoutMs, LastError: line.LastError,
 	}
 }
 
-// AddLineInput is the panel's create payload. APIKey is required in plaintext
-// and is sealed before anything touches the disk.
+// providerProtocol returns the wire protocol of a provider (openai when the
+// provider is unregistered — legacy lines carry their own base URLs).
+func (m *Module) providerProtocol(providerID string) string {
+	if provider := m.state.providerOf(providerID); provider != nil && provider.Protocol != "" {
+		return provider.Protocol
+	}
+	return ProtocolOpenAI
+}
+
+// AddLineInput is the panel's create payload. APIKey may stay empty when the
+// provider has a unified key (key fallback); it is sealed before anything
+// touches the disk.
 type AddLineInput struct {
 	Label      string `json:"label"`
 	ProviderID string `json:"providerId"`
 	BaseURL    string `json:"baseUrl"`
 	Model      string `json:"model"`
 	APIKey     string `json:"apiKey"`
+	Modality   string `json:"modality"`
 	JSONMode   *bool  `json:"jsonMode"`
 	TimeoutMs  int    `json:"timeoutMs"`
 	Priority   int    `json:"priority"`
@@ -351,17 +677,27 @@ func (m *Module) AddLine(input AddLineInput) (LineView, error) {
 	input.BaseURL = strings.TrimSpace(strings.TrimRight(input.BaseURL, "/"))
 	input.Model = strings.TrimSpace(input.Model)
 	input.APIKey = strings.TrimSpace(input.APIKey)
-	if input.BaseURL == "" {
-		return LineView{}, apperr.Invalid("invalid_line", "请填写 Base URL")
-	}
 	if input.Model == "" {
 		return LineView{}, apperr.Invalid("invalid_line", "请填写模型名")
 	}
-	if input.APIKey == "" {
-		return LineView{}, apperr.Invalid("invalid_line", "请填写 API Key")
-	}
 	if input.ProviderID == "" {
 		input.ProviderID = "custom"
+	}
+	if input.Modality == "" {
+		input.Modality = ModalityLLM
+	}
+	if !validModalities[input.Modality] {
+		return LineView{}, apperr.Invalid("invalid_line", "modality 只支持 llm/embedding/tts/asr/image/3d/omni")
+	}
+	// Key 可为空：平台统一 Key 兜底；两边都为空的线路照样允许登记（面板标
+	// 「缺 Key」、不参与调度），支持「先录清单、后补 Key」的运维顺序。
+	m.mu.RLock()
+	if provider := m.state.providerOf(input.ProviderID); provider != nil && input.BaseURL == "" {
+		input.BaseURL = strings.TrimRight(provider.BaseURL, "/")
+	}
+	m.mu.RUnlock()
+	if input.BaseURL == "" {
+		return LineView{}, apperr.Invalid("invalid_line", "请填写 Base URL")
 	}
 	if input.TimeoutMs <= 0 {
 		input.TimeoutMs = 90000
@@ -370,12 +706,15 @@ func (m *Module) AddLine(input AddLineInput) (LineView, error) {
 
 	line := Line{
 		ID: newID(), Label: input.Label, ProviderID: input.ProviderID,
-		BaseURL: input.BaseURL, Model: input.Model,
-		KeyCipher: Seal(m.key, input.APIKey), KeyMasked: MaskSecret(input.APIKey),
-		KeyFingerprint: FingerprintSecret(input.APIKey),
-		JSONMode:       input.JSONMode == nil || *input.JSONMode,
-		TimeoutMs:      input.TimeoutMs, Priority: input.Priority, Enabled: enabled,
+		BaseURL: input.BaseURL, Model: input.Model, Modality: input.Modality,
+		JSONMode: input.JSONMode == nil || *input.JSONMode,
+		TimeoutMs: input.TimeoutMs, Priority: input.Priority, Enabled: enabled,
 		Status: StatusReady, CreatedAt: time.Now(), UpdatedAt: time.Now(),
+	}
+	if input.APIKey != "" {
+		line.KeyCipher = Seal(m.key, input.APIKey)
+		line.KeyMasked = MaskSecret(input.APIKey)
+		line.KeyFingerprint = FingerprintSecret(input.APIKey)
 	}
 	if err := m.mutate(func(s *stateFile) {
 		if line.Priority == 0 {
@@ -401,6 +740,7 @@ type PatchLineInput struct {
 	BaseURL    string `json:"baseUrl"`
 	Model      string `json:"model"`
 	APIKey     string `json:"apiKey"`
+	Modality   string `json:"modality"`
 	JSONMode   *bool  `json:"jsonMode"`
 	TimeoutMs  *int   `json:"timeoutMs"`
 	Priority   *int   `json:"priority"`
@@ -415,7 +755,7 @@ func (m *Module) PatchLine(id string, patch PatchLineInput) error {
 		masked = MaskSecret(newKey)
 		fingerprint = FingerprintSecret(newKey)
 	}
-	return m.mutate(func(s *stateFile) {
+	return m.mutateErr(func(s *stateFile) error {
 		for i := range s.Lines {
 			line := &s.Lines[i]
 			if line.ID != id {
@@ -432,6 +772,12 @@ func (m *Module) PatchLine(id string, patch PatchLineInput) error {
 			}
 			if strings.TrimSpace(patch.Model) != "" {
 				line.Model = strings.TrimSpace(patch.Model)
+			}
+			if patch.Modality != "" {
+				if !validModalities[patch.Modality] {
+					return apperr.Invalid("invalid_line", "modality 只支持 llm/embedding/tts/asr/image/3d/omni")
+				}
+				line.Modality = patch.Modality
 			}
 			if sealed != "" {
 				line.KeyCipher, line.KeyMasked, line.KeyFingerprint = sealed, masked, fingerprint
@@ -452,6 +798,7 @@ func (m *Module) PatchLine(id string, patch PatchLineInput) error {
 			}
 			line.UpdatedAt = time.Now()
 		}
+		return nil
 	})
 }
 
@@ -508,10 +855,11 @@ func (m *Module) LineView(id string) (LineView, error) {
 		if line.ID != id {
 			continue
 		}
-		view := LineView{Line: cloneLine(line), HasKey: line.KeyCipher != ""}
+		source := keySource(line, m.state.Providers)
+		view := LineView{Line: cloneLine(line), HasKey: source != "none", KeySource: source}
 		view.KeyCipher = ""
 		view.PackStopped = modelPackStopped(packs, line.Model, now)
-		view.UrgentExpiry = urgentExpiryMs(packs, line.Model, line.ProviderID, now)
+		view.UrgentExpiry = urgentExpiryMs(packs, line.ProviderID, line.Model, now)
 		return view, nil
 	}
 	return LineView{}, apperr.NotFound("line_not_found", "线路不存在: "+id)
@@ -566,7 +914,7 @@ func (m *Module) packViewsLocked(now time.Time) []PackView {
 			RemainingTokens: remaining,
 			DaysLeft:        daysLeft,
 			Expired:         expired,
-			Urgent:          pack.Enabled && !expired && remaining > 0 && daysLeft <= 14,
+			Urgent:          isTokenUnit(pack) && pack.Enabled && !expired && remaining > 0 && daysLeft <= 14,
 		})
 	}
 	// Second pass: the stopped flag depends on every sibling pack of the model,
@@ -580,11 +928,14 @@ func (m *Module) packViewsLocked(now time.Time) []PackView {
 }
 
 // PackInput is the create payload. Expiry accepts "2026-12-05" (local
-// end-of-day) or a full RFC3339 timestamp, mirroring the TS panel.
+// end-of-day) or a full RFC3339 timestamp, mirroring the TS panel. Unit
+// defaults to token; other units are observation-only in P4.
 type PackInput struct {
 	Label         string `json:"label"`
 	ProviderID    string `json:"providerId"`
 	Model         string `json:"model"`
+	Unit          string `json:"unit"`
+	Modality      string `json:"modality"`
 	InitialTokens int64  `json:"initialTokens"`
 	ExpiresAt     string `json:"expiresAt"`
 	Note          string `json:"note"`
@@ -616,8 +967,20 @@ func (m *Module) buildPack(input PackInput) (Pack, error) {
 	if input.Label == "" {
 		return Pack{}, apperr.Invalid("invalid_pack", "请填写资源包名称")
 	}
+	if input.Unit == "" {
+		input.Unit = "token"
+	}
+	if !validUnits[input.Unit] {
+		return Pack{}, apperr.Invalid("invalid_pack", "unit 只支持 token/char/second/minute/image/request/credit")
+	}
+	if input.Modality == "" {
+		input.Modality = ModalityLLM
+	}
+	if !validModalities[input.Modality] {
+		return Pack{}, apperr.Invalid("invalid_pack", "modality 只支持 llm/embedding/tts/asr/image/3d/omni")
+	}
 	if input.InitialTokens <= 0 {
-		return Pack{}, apperr.Invalid("invalid_pack", "总额要填正整数（单位 token）")
+		return Pack{}, apperr.Invalid("invalid_pack", "总额要填正整数（按资源包单位计）")
 	}
 	expiresAt, err := normalizeExpiry(input.ExpiresAt)
 	if err != nil {
@@ -630,6 +993,7 @@ func (m *Module) buildPack(input PackInput) (Pack, error) {
 	enabled := input.Enabled == nil || *input.Enabled
 	return Pack{
 		ID: newID(), Label: input.Label, ProviderID: input.ProviderID, Model: input.Model,
+		Unit: input.Unit, Modality: input.Modality,
 		InitialTokens: input.InitialTokens, ExpiresAt: expiresAt, SnapshotAt: now,
 		Note: strings.TrimSpace(input.Note), Enabled: enabled, CreatedAt: now, UpdatedAt: now,
 	}, nil
@@ -641,6 +1005,8 @@ type PackPatch struct {
 	Label         string `json:"label"`
 	ProviderID    string `json:"providerId"`
 	Model         string `json:"model"`
+	Unit          string `json:"unit"`
+	Modality      string `json:"modality"`
 	InitialTokens *int64 `json:"initialTokens"`
 	ExpiresAt     string `json:"expiresAt"`
 	Note          string `json:"note"`
@@ -656,7 +1022,7 @@ func (m *Module) PatchPack(id string, patch PackPatch) error {
 		}
 		expiresAt = parsed
 	}
-	return m.mutate(func(s *stateFile) {
+	return m.mutateErr(func(s *stateFile) error {
 		now := time.Now()
 		for i := range s.Packs {
 			pack := &s.Packs[i]
@@ -671,6 +1037,18 @@ func (m *Module) PatchPack(id string, patch PackPatch) error {
 			}
 			if strings.TrimSpace(patch.Model) != "" {
 				pack.Model = strings.TrimSpace(patch.Model)
+			}
+			if patch.Unit != "" {
+				if !validUnits[patch.Unit] {
+					return apperr.Invalid("invalid_pack", "unit 只支持 token/char/second/minute/image/request/credit")
+				}
+				pack.Unit = patch.Unit
+			}
+			if patch.Modality != "" {
+				if !validModalities[patch.Modality] {
+					return apperr.Invalid("invalid_pack", "modality 只支持 llm/embedding/tts/asr/image/3d/omni")
+				}
+				pack.Modality = patch.Modality
 			}
 			if patch.InitialTokens != nil && *patch.InitialTokens > 0 && *patch.InitialTokens != pack.InitialTokens {
 				pack.InitialTokens = *patch.InitialTokens
@@ -687,6 +1065,7 @@ func (m *Module) PatchPack(id string, patch PackPatch) error {
 			}
 			pack.UpdatedAt = now
 		}
+		return nil
 	})
 }
 
@@ -741,10 +1120,16 @@ func normalizeExpiry(raw string) (time.Time, error) {
 	return parsed, nil
 }
 
+// isTokenUnit: only token packs carry scheduling semantics (auto-deduct, stop
+// rules, urgency). Other units are observation-only in P4.
+func isTokenUnit(pack Pack) bool {
+	return pack.Unit == "" || pack.Unit == "token"
+}
+
 // effectiveStatus recomputes the persisted status against the clock, exactly
 // like the TS pool: an expired cooldown means the line is ready again.
-func effectiveStatus(line Line, now time.Time) string {
-	if line.KeyCipher == "" {
+func effectiveStatus(line Line, hasKey bool, now time.Time) string {
+	if !hasKey {
 		return StatusReady // unset keys never reach the scheduler anyway
 	}
 	if line.Status == StatusInvalid {
@@ -810,6 +1195,8 @@ func constantTimeEquals(a, b string) bool {
 // MaskSecret / FingerprintSecret are reused by the API layer for display.
 func MaskSecret(secret string) string      { return maskSecret(secret) }
 func FingerprintSecret(secret string) string { return fingerprintSecret(secret) }
+
+var slugPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 
 // writeJSONAtomic persists payload via tmp file + rename, same durability
 // pattern as the console's registry/releases writer.
