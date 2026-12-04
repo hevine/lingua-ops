@@ -362,7 +362,7 @@ func probeTTS(c Candidate) (bool, string) {
 	status, body, err := postJSON(
 		strings.TrimRight(c.BaseURL, "/")+"/audio/speech", c.APIKey,
 		map[string]any{
-			"model": c.Model, "input": "你好", "voice": "longxiaochun", "response_format": "mp3",
+			"model": c.Model, "input": "你好", "voice": ttsVoiceFor(c.Model), "response_format": "mp3",
 		})
 	if err != nil {
 		return false, failSummary(0, body, err)
@@ -371,6 +371,18 @@ func probeTTS(c Candidate) (bool, string) {
 		return false, failSummary(status, body, nil)
 	}
 	return true, "200 · TTS 探针通过（合成 2 字符）"
+}
+
+// ttsVoiceFor picks a probe voice per platform convention:
+// 硅基流动的 CosyVoice/fish-speech/IndexTTS 音色格式是 "<模型名>:<音色>"；
+// 百炼（dashscope）沿用其内置音色名。
+func ttsVoiceFor(model string) string {
+	lower := strings.ToLower(model)
+	if strings.Contains(lower, "cosyvoice") || strings.Contains(lower, "fish-speech") ||
+		strings.Contains(lower, "indextts") {
+		return model + ":alex"
+	}
+	return "longxiaochun"
 }
 
 // probeASR: Ark voice models validate via the openspeech query endpoint —
