@@ -112,6 +112,9 @@ func runProbe(c Candidate, generate bool, now time.Time) TestResult {
 	case Modality3D:
 		ok, summary = probeKeyOnly(c)
 		summary += "（3D 探针只校验 Key，不做真实生成）"
+	case ModalityReranker:
+		ok, summary = probeKeyOnly(c)
+		summary += "（reranker 探针只校验 Key 与模型可达性）"
 	default: // llm / omni / legacy
 		ok, summary = probeChat(c)
 	}

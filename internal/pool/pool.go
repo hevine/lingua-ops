@@ -127,11 +127,12 @@ const (
 	ModalityImage     = "image"
 	Modality3D        = "3d"
 	ModalityOmni      = "omni"
+	ModalityReranker  = "reranker" // 重排序（检索配套），不是对话/向量，永不进 chat dispatch
 )
 
 var validModalities = map[string]bool{
 	ModalityLLM: true, ModalityEmbedding: true, ModalityTTS: true, ModalityASR: true,
-	ModalityImage: true, Modality3D: true, ModalityOmni: true,
+	ModalityImage: true, Modality3D: true, ModalityOmni: true, ModalityReranker: true,
 }
 
 var validUnits = map[string]bool{
@@ -687,7 +688,7 @@ func (m *Module) AddLine(input AddLineInput) (LineView, error) {
 		input.Modality = ModalityLLM
 	}
 	if !validModalities[input.Modality] {
-		return LineView{}, apperr.Invalid("invalid_line", "modality 只支持 llm/embedding/tts/asr/image/3d/omni")
+		return LineView{}, apperr.Invalid("invalid_line", "modality 只支持 llm/embedding/tts/asr/image/3d/omni/reranker")
 	}
 	// Key 可为空：平台统一 Key 兜底；两边都为空的线路照样允许登记（面板标
 	// 「缺 Key」、不参与调度），支持「先录清单、后补 Key」的运维顺序。
@@ -775,7 +776,7 @@ func (m *Module) PatchLine(id string, patch PatchLineInput) error {
 			}
 			if patch.Modality != "" {
 				if !validModalities[patch.Modality] {
-					return apperr.Invalid("invalid_line", "modality 只支持 llm/embedding/tts/asr/image/3d/omni")
+					return apperr.Invalid("invalid_line", "modality 只支持 llm/embedding/tts/asr/image/3d/omni/reranker")
 				}
 				line.Modality = patch.Modality
 			}
@@ -977,7 +978,7 @@ func (m *Module) buildPack(input PackInput) (Pack, error) {
 		input.Modality = ModalityLLM
 	}
 	if !validModalities[input.Modality] {
-		return Pack{}, apperr.Invalid("invalid_pack", "modality 只支持 llm/embedding/tts/asr/image/3d/omni")
+		return Pack{}, apperr.Invalid("invalid_pack", "modality 只支持 llm/embedding/tts/asr/image/3d/omni/reranker")
 	}
 	if input.InitialTokens <= 0 {
 		return Pack{}, apperr.Invalid("invalid_pack", "总额要填正整数（按资源包单位计）")
@@ -1046,7 +1047,7 @@ func (m *Module) PatchPack(id string, patch PackPatch) error {
 			}
 			if patch.Modality != "" {
 				if !validModalities[patch.Modality] {
-					return apperr.Invalid("invalid_pack", "modality 只支持 llm/embedding/tts/asr/image/3d/omni")
+					return apperr.Invalid("invalid_pack", "modality 只支持 llm/embedding/tts/asr/image/3d/omni/reranker")
 				}
 				pack.Modality = patch.Modality
 			}
