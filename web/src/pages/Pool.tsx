@@ -31,11 +31,13 @@ const MODALITY_STYLE: Record<string, { label: string; color: string }> = {
   image: { label: '图像', color: '#f59e0b' },
   '3d': { label: '3D', color: '#f97316' },
   omni: { label: '全模态', color: '#22d3ee' },
+  reranker: { label: '重排序', color: '#a3e635' },
 }
 
 const MODALITY_OPTIONS = [
   { value: 'llm', label: '对话 LLM（参与聊天调度）' },
   { value: 'embedding', label: '向量（检索/记忆）' },
+  { value: 'reranker', label: '重排序 Reranker' },
   { value: 'tts', label: '语音合成 TTS' },
   { value: 'asr', label: '语音识别 ASR' },
   { value: 'image', label: '图像生成' },
