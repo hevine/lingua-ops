@@ -300,9 +300,19 @@ func probeChat(c Candidate) (bool, string) {
 }
 
 func probeEmbedding(c Candidate) (bool, string) {
-	status, body, err := postJSON(
-		strings.TrimRight(c.BaseURL, "/")+"/embeddings", c.APIKey,
-		map[string]any{"model": c.Model, "input": []string{"测通"}})
+	url := strings.TrimRight(c.BaseURL, "/") + "/embeddings"
+	var payload map[string]any = map[string]any{"model": c.Model, "input": []string{"测通"}}
+	if strings.Contains(strings.ToLower(c.Model), "vision") {
+		// 多模态向量化模型（如 Doubao-embedding-vision）不走 /embeddings，
+		// 走 /embeddings/multimodal，input 是对象数组（官方文档 82379/1523520）
+		url = strings.TrimRight(c.BaseURL, "/") + "/embeddings/multimodal"
+		payload = map[string]any{
+			"model":           c.Model,
+			"input":           []map[string]string{{"type": "text", "text": "测通"}},
+			"encoding_format": "float",
+		}
+	}
+	status, body, err := postJSON(url, c.APIKey, payload)
 	if err != nil {
 		return false, failSummary(0, body, err)
 	}
