@@ -419,6 +419,79 @@ func TestProjectAuthAndPersistenceAcrossRestart(t *testing.T) {
 	}
 }
 
+// 治理台项目级开关：关闭后令牌仍可识别为「同一个项目」，但不再放行任何池接口；
+// 重新打开即可恢复，不需要重新签发令牌。
+func TestProjectAllowDispatchGate(t *testing.T) {
+	m := newTestModule(t)
+	_, token, err := m.IssueProject("languageTV")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id, ok := m.AuthenticateProject(token); !ok || id != "languageTV" {
+		t.Fatalf("新项目默认应允许调用: %q %v", id, ok)
+	}
+	if err := m.SetProjectAllowDispatch("languageTV", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := m.AuthenticateProject(token); ok {
+		t.Fatal("停用后不应再通过项目鉴权")
+	}
+	if project, ok := m.ProjectByToken(token); !ok || project.AllowDispatch {
+		t.Fatalf("停用后令牌仍应能识别出项目本身: %+v %v", project, ok)
+	}
+	if err := m.SetProjectAllowDispatch("nope", true); err == nil {
+		t.Fatal("不存在的项目应 404")
+	}
+
+	// 重启后开关状态保持
+	m2, err := New(config.Config{DataDir: m.cfg.DataDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := m2.AuthenticateProject(token); ok {
+		t.Fatal("重启后停用状态应保持")
+	}
+	if err := m2.SetProjectAllowDispatch("languageTV", true); err != nil {
+		t.Fatal(err)
+	}
+	if id, ok := m2.AuthenticateProject(token); !ok || id != "languageTV" {
+		t.Fatalf("重新打开后应立即恢复: %q %v", id, ok)
+	}
+}
+
+// HTTP 层验证：项目开关关闭后 dispatch 返回 403 且错误码可辨识，打开后恢复 200。
+func TestProjectDispatchGateHTTP(t *testing.T) {
+	m := newTestModule(t)
+	_, token, err := m.IssueProject("languageTV")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	m.state.Lines = []Line{{
+		ID: "L1", ProviderID: "zhipu", Model: "glm-a", KeyCipher: Seal(m.key, "sk-1"),
+		Priority: 10, Enabled: true, Status: StatusReady, CreatedAt: now,
+	}}
+	api := NewAPI(m, "", nil)
+
+	call := func() *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, "/api/pool/dispatch?project=languageTV&profile=balanced", nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		rec := httptest.NewRecorder()
+		api.ServeHTTP(rec, req)
+		return rec
+	}
+	if rec := call(); rec.Code != http.StatusOK {
+		t.Fatalf("允许调用时应 200, got %d %s", rec.Code, rec.Body.String())
+	}
+	if err := m.SetProjectAllowDispatch("languageTV", false); err != nil {
+		t.Fatal(err)
+	}
+	rec := call()
+	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "pool_project_disabled") {
+		t.Fatalf("停用后应 403/pool_project_disabled, got %d %s", rec.Code, rec.Body.String())
+	}
+}
+
 func TestPackCRUDAndResnapshot(t *testing.T) {
 	m := newTestModule(t)
 	pack, err := m.AddPack(PackInput{
@@ -526,8 +599,13 @@ func TestProviderDefaultSeedAndV2Migration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(disk), `"version": 2`) {
-		t.Fatal("迁移后落盘应为 version 2")
+	if !strings.Contains(string(disk), `"version": 3`) {
+		t.Fatal("迁移后落盘应为 version 3")
+	}
+	// v2 → v3：存量项目默认放行，升级不会误伤已在跑的项目
+	projects := m.ListProjects()
+	if len(projects) != 1 || !projects[0].AllowDispatch {
+		t.Fatalf("存量项目迁移后应默认允许调用: %+v", projects)
 	}
 	if !strings.Contains(string(disk), `"modality": "llm"`) || !strings.Contains(string(disk), `"unit": "token"`) {
 		t.Fatal("v2 状态应显式带 modality/unit")

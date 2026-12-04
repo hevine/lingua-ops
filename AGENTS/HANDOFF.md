@@ -50,6 +50,23 @@ git worktree add ../proj-qoder -b refactor/T-002-export-layer
 
 ## 交接卡
 
+### [R-008] 模型池分类筛选 + 项目级「允许调用」开关
+- 状态：待验收
+- 上游：用户 → 下游：Trae（已完成）
+- 分支 / 工作区：`feat/R-008-pool-caller-gate`（主仓库目录）
+- 契约
+  - 范围：
+    1. 池管理页在厂商 tab 下新增「模型分类」筛选行（按 modality），同时过滤线路与资源包
+    2. `Project` 增加 `allowDispatch`（治理台开关），`PATCH /api/pool/projects/{id}` 切换；关闭后 dispatch/usage/failure 统一 403，令牌保留可随时恢复
+    3. 状态文件 v2→v3 迁移：存量项目默认放行，升级不误伤
+  - 边界：不改调度排序 / 资源包算法；不做线路级白名单
+  - 接口：`PATCH /api/pool/projects/{id}` body `{"allowDispatch": bool}`；`GET /api/pool/projects` 返回 `allowDispatch`
+  - 验收标准：见 TASKS.md R-008
+- 交付物
+  - 改动文件：`internal/pool/pool.go`、`internal/pool/api.go`、`internal/pool/pool_test.go`、`web/src/pages/Pool.tsx`、`web/src/api/types.ts`、`web/src/api/client.ts`、`internal/webui/dist/*`
+  - 证据：`go vet ./...` 无告警；`go test ./...` 全 ok（含新增 `TestProjectAllowDispatchGate`，覆盖停用/重启保持/恢复）；`npm run build`（tsc + vite）通过
+- 备注：LanguageTv 用治理台「项目注册」新建 `languageTV` 并在面板打开「允许调用」；令牌只展示一次，写进 LanguageTv 的 `.env`（不提交）。
+
 <!-- 以下是完整示例，可保留作为写法参考。 -->
 
 ---

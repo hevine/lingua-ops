@@ -321,6 +321,8 @@ export interface PoolPack {
 
 export interface PoolProject {
   id: string
+  /** 治理台开关：关闭后该调用方的令牌仍有效，但 dispatch/usage/failure 一律 403 */
+  allowDispatch: boolean
   createdAt: string
 }
 

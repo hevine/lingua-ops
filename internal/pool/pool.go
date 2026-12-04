@@ -94,11 +94,14 @@ type Pack struct {
 }
 
 // Project is a consumer of the pool API. Its Bearer token is stored sealed and
-// is shown exactly once at issue time.
+// is shown exactly once at issue time. AllowDispatch is the governance-side
+// switch: when off, the project keeps its token but dispatch/usage/failure are
+// rejected, so callers can be cut off without revolving keys.
 type Project struct {
-	ID          string    `json:"id"`
-	TokenCipher string    `json:"tokenCipher"`
-	CreatedAt   time.Time `json:"createdAt"`
+	ID            string    `json:"id"`
+	TokenCipher   string    `json:"tokenCipher"`
+	AllowDispatch bool      `json:"allowDispatch"`
+	CreatedAt     time.Time `json:"createdAt"`
 }
 
 type stateFile struct {
@@ -109,7 +112,7 @@ type stateFile struct {
 	Packs     []Pack     `json:"packs"`
 }
 
-const stateVersion = 2
+const stateVersion = 3
 
 const (
 	StatusReady     = "ready"
@@ -161,6 +164,20 @@ func defaultProviders(now time.Time) []Provider {
 // normalizeV2 upgrades a freshly loaded state in place: legacy entries get
 // explicit modality/unit, missing providers are seeded. Returns true when the
 // state changed and must be persisted.
+// normalizeV3 upgrades existing projects to "allowed" so the new caller gate
+// never silently cuts off a working integration on upgrade. Fresh projects are
+// created allowed=true by IssueProject.
+func normalizeV3(s *stateFile) bool {
+	if s.Version >= 3 {
+		return false
+	}
+	for i := range s.Projects {
+		s.Projects[i].AllowDispatch = true
+	}
+	s.Version = 3
+	return true
+}
+
 func normalizeV2(s *stateFile, now time.Time) bool {
 	changed := false
 	if s.Providers == nil {
@@ -251,7 +268,11 @@ func (m *Module) loadState() error {
 	if file.Packs == nil {
 		file.Packs = []Pack{}
 	}
-	if normalizeV2(&file, time.Now()) {
+	changed := normalizeV2(&file, time.Now())
+	if normalizeV3(&file) {
+		changed = true
+	}
+	if changed {
 		if err := writeJSONAtomic(m.statePath(), file); err != nil {
 			return err
 		}
@@ -292,11 +313,12 @@ func (m *Module) mutateErr(fn func(*stateFile) error) error {
 
 // ---- project tokens --------------------------------------------------------
 
-// AuthenticateProject resolves a project Bearer token to its registered id.
-func (m *Module) AuthenticateProject(token string) (string, bool) {
+// ProjectByToken resolves a project Bearer token regardless of the caller gate
+// (panel/diagnostics use it to tell "unknown token" from "disabled project").
+func (m *Module) ProjectByToken(token string) (Project, bool) {
 	token = strings.TrimSpace(token)
 	if token == "" {
-		return "", false
+		return Project{}, false
 	}
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -306,10 +328,21 @@ func (m *Module) AuthenticateProject(token string) (string, bool) {
 			continue
 		}
 		if constantTimeEquals(plain, token) {
-			return project.ID, true
+			return project, true
 		}
 	}
-	return "", false
+	return Project{}, false
+}
+
+// AuthenticateProject resolves a project Bearer token to its registered id.
+// A project whose governance switch is off authenticates as invalid, so every
+// project endpoint is gated in one place.
+func (m *Module) AuthenticateProject(token string) (string, bool) {
+	project, ok := m.ProjectByToken(token)
+	if !ok || !project.AllowDispatch {
+		return "", false
+	}
+	return project.ID, true
 }
 
 // IssueProject creates a project and returns the freshly generated token. The
@@ -332,7 +365,7 @@ func (m *Module) IssueProject(id string) (Project, string, error) {
 				return
 			}
 		}
-		created = Project{ID: id, TokenCipher: Seal(m.key, token), CreatedAt: time.Now()}
+		created = Project{ID: id, TokenCipher: Seal(m.key, token), AllowDispatch: true, CreatedAt: time.Now()}
 		s.Projects = append(s.Projects, created)
 	})
 	if err != nil {
@@ -342,6 +375,20 @@ func (m *Module) IssueProject(id string) (Project, string, error) {
 		return Project{}, "", apperr.Conflict("project_exists", "项目已存在: "+id)
 	}
 	return created, token, nil
+}
+
+// SetProjectAllowDispatch flips the caller gate for one project. Disabling is
+// non-destructive: the token stays valid and can be re-enabled from the panel.
+func (m *Module) SetProjectAllowDispatch(id string, allow bool) error {
+	return m.mutateErr(func(s *stateFile) error {
+		for i := range s.Projects {
+			if s.Projects[i].ID == id {
+				s.Projects[i].AllowDispatch = allow
+				return nil
+			}
+		}
+		return apperr.NotFound("project_not_found", "项目不存在: "+id)
+	})
 }
 
 func (m *Module) DeleteProject(id string) error {

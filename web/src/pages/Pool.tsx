@@ -68,6 +68,7 @@ export default function Pool() {
   const [lines, setLines] = useState<PoolLine[]>([])
   const [packs, setPacks] = useState<PoolPack[]>([])
   const [activeTab, setActiveTab] = useState('all')
+  const [activeModality, setActiveModality] = useState('all')
   const [editingLine, setEditingLine] = useState<PoolLine | 'new' | null>(null)
   const [editingPack, setEditingPack] = useState<PoolPack | 'new' | null>(null)
 
@@ -112,16 +113,37 @@ export default function Pool() {
   const remaining = packs.reduce((sum, p) => sum + p.remainingTokens, 0)
   const urgentPacks = packs.filter((p) => p.urgent)
 
-  const visibleLines = activeTab === 'all'
+  // 第二行：模型分类筛选（按模态）。厂商 tab 决定「谁家的」，分类决定「哪类模型」。
+  const modalityFilters = useMemo(() => {
+    const countOf = (id: string) => lines.filter((l) => (l.modality || 'llm') === id).length
+    const present = new Set<string>([
+      ...lines.map((l) => l.modality || 'llm'),
+      ...packs.map((p) => p.modality || 'llm'),
+    ])
+    const known = Object.keys(MODALITY_STYLE)
+    const ids = [
+      ...known.filter((id) => present.has(id)),
+      ...[...present].filter((id) => !known.includes(id)),
+    ]
+    return [
+      { id: 'all', label: '全部', count: lines.length },
+      ...ids.map((id) => ({ id, label: MODALITY_STYLE[id]?.label ?? id, count: countOf(id) })),
+    ]
+  }, [lines, packs])
+
+  const matchModality = (modality?: string) => activeModality === 'all' || (modality || 'llm') === activeModality
+  const tabLines = activeTab === 'all'
     ? lines
     : activeTab === 'other'
       ? orphanLines
       : lines.filter((l) => l.providerId === activeTab)
-  const visiblePacks = activeTab === 'all'
+  const tabPacks = activeTab === 'all'
     ? packs
     : activeTab === 'other'
       ? orphanPacks
       : packs.filter((p) => p.providerId === activeTab)
+  const visibleLines = tabLines.filter((l) => matchModality(l.modality))
+  const visiblePacks = tabPacks.filter((p) => matchModality(p.modality))
   const activeProvider = providers.find((p) => p.id === activeTab) ?? null
 
   const move = async (line: PoolLine, dir: -1 | 1) => {
@@ -207,6 +229,23 @@ export default function Pool() {
             >
               {tab.label}
               <span className="tiny" style={{ opacity: 0.75, marginLeft: 5 }}>{tab.count}</span>
+            </button>
+          ))}
+        </div>
+        <div
+          className="row"
+          style={{ gap: 6, flexWrap: 'wrap', marginTop: 10, paddingTop: 10, borderTop: '1px solid var(--glass-hi)' }}
+        >
+          <span className="tiny muted" style={{ alignSelf: 'center', marginRight: 2 }}>模型分类</span>
+          {modalityFilters.map((item) => (
+            <button
+              key={item.id}
+              className={`btn sm ${activeModality === item.id ? '' : 'ghost'}`}
+              onClick={() => setActiveModality(item.id)}
+              style={activeModality === item.id ? { background: 'var(--accent)', color: '#fff', borderColor: 'transparent' } : undefined}
+            >
+              {item.label}
+              <span className="tiny" style={{ opacity: 0.75, marginLeft: 5 }}>{item.count}</span>
             </button>
           ))}
         </div>
@@ -805,7 +844,7 @@ function PackModal({
 
 function ProjectsPanel({ onChanged }: { onChanged: () => void }) {
   const { pushToast } = useLive()
-  const [projects, setProjects] = useState<{ id: string; createdAt: string }[]>([])
+  const [projects, setProjects] = useState<{ id: string; allowDispatch: boolean; createdAt: string }[]>([])
   const [creating, setCreating] = useState(false)
   const [newId, setNewId] = useState('')
   const [issued, setIssued] = useState<{ id: string; token: string } | null>(null)
@@ -842,6 +881,18 @@ function ProjectsPanel({ onChanged }: { onChanged: () => void }) {
     }
   }
 
+  // 治理台总开关：关闭后令牌仍保留，但该调用方无法再拿到任何线路。
+  const toggleAllow = async (project: { id: string; allowDispatch: boolean }) => {
+    const next = !project.allowDispatch
+    try {
+      await api.poolPatchProject(project.id, next)
+      pushToast(next ? `已允许 ${project.id} 调用模型池` : `已停用 ${project.id} 的模型池调用`, 'success')
+      void load()
+    } catch (err) {
+      pushToast((err as ApiError).message, 'error')
+    }
+  }
+
   const copyToken = async () => {
     if (!issued) return
     try {
@@ -856,7 +907,7 @@ function ProjectsPanel({ onChanged }: { onChanged: () => void }) {
     <Panel>
       <SectionHead
         title="项目注册"
-        sub="接入方凭 Bearer 令牌调用 dispatch / usage / failure；令牌只在签发时展示一次"
+        sub="接入方凭 Bearer 令牌调用 dispatch / usage / failure；「允许调用」是治理台侧开关，关掉即刻切断该调用方，令牌无需轮换"
         right={<Button size="sm" variant="primary" leading={<Icon name="plus" size={13} />} onClick={() => setCreating(true)}>注册项目</Button>}
       />
       <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
@@ -864,6 +915,14 @@ function ProjectsPanel({ onChanged }: { onChanged: () => void }) {
         {projects.map((project) => (
           <span key={project.id} className="chip outline row" style={{ height: 26, gap: 6 }}>
             {project.id}
+            <button
+              className="btn sm ghost"
+              onClick={() => { void toggleAllow(project) }}
+              title={project.allowDispatch ? '当前允许调用；点击停用（令牌保留，可随时恢复）' : '当前已停用；点击恢复调用'}
+              style={{ height: 18, padding: '0 4px', color: project.allowDispatch ? 'var(--ok)' : 'var(--ink-3)' }}
+            >
+              {project.allowDispatch ? '● 允许调用' : '○ 已停用'}
+            </button>
             <button className="btn sm ghost" onClick={() => { void remove(project.id) }} style={{ height: 18, padding: '0 4px' }}>吊销</button>
           </span>
         ))}
