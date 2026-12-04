@@ -65,6 +65,10 @@ git worktree add ../proj-qoder -b refactor/T-002-export-layer
 - 交付物
   - 改动文件：`internal/pool/pool.go`、`internal/pool/api.go`、`internal/pool/pool_test.go`、`web/src/pages/Pool.tsx`、`web/src/api/types.ts`、`web/src/api/client.ts`、`internal/webui/dist/*`
   - 证据：`go vet ./...` 无告警；`go test ./...` 全 ok（含新增 `TestProjectAllowDispatchGate`，覆盖停用/重启保持/恢复）；`npm run build`（tsc + vite）通过
+- 上线执行（2026-12-04 12:37）
+  - 新二进制 `bin/lingua-ops`（version `0.2.2-r10`）已替换并运行于 :8787；状态文件已迁移到 v3，`waiyu-baodian` 自动放行
+  - 已注册 `languageTV` 项目（`allowDispatch=true`），令牌写入 `waiyu-dialogue-studio/.env`（0600，未入库）
+  - 线上实测：`GET /api/pool/dispatch?project=languageTV&profile=balanced` 返回 19 条候选；PATCH 关闭后同请求 403 `pool_project_disabled`，重新打开恢复 200
 - 备注：LanguageTv 用治理台「项目注册」新建 `languageTV` 并在面板打开「允许调用」；令牌只展示一次，写进 LanguageTv 的 `.env`（不提交）。
 
 <!-- 以下是完整示例，可保留作为写法参考。 -->
