@@ -81,3 +81,12 @@
 - 理由：TS 调用环细节（SSE 透传、max_tokens 截断加预算重试、超时语义）已踩平，Go 重建风险高且治理台成单点；JSON 落地与本项目现有风格一致（releases.json 原子替换 / events.jsonl 追加），池数据量小，不引入 SQL 依赖
 - 代价：统计靠上报（对账脚本兜底）；TS→Go 需移植对齐五个算法（调度排序/停线规则/余量分摊/冷却/能力画像），逐项对拍验收；Key 明文出现在回环响应体（治理台仅监听 127.0.0.1 + 项目 Bearer）
 - 影响面：`internal/pool/`（新增）、`internal/api/`、`web/src/pages/`；完整 SPEC 见 waiyu-baodian `docs/POOL-GOVERNANCE-DESIGN.md`（分期 P0–P3 与验收标准）
+
+### D-006 调用方准入开关放治理台，按项目维度控制
+- 日期：2026-12-04
+- 状态：生效
+- 背景：LanguageTv 也要可选调用模型池，但「谁能用池子」不应写在各调用方的配置文件里；需要运维在治理台一键切断某个调用方，而不是回收再签发令牌
+- 决策：`Project` 增加 `allowDispatch` 开关，面板「项目注册」逐项目展示「允许调用 / 已停用」；关闭后该项目的 dispatch/usage/failure 一律 403（错误码 `pool_project_disabled`），令牌继续保留，重新打开立即恢复。状态文件 v2→v3 迁移时存量项目默认 true
+- 理由：权限收敛到数据权威一侧，调用方无需改代码即可停用；令牌不轮换，排查/演练成本低
+- 代价：开关是项目级粗粒度，暂不支持按线路给不同调用方开不同白名单
+- 影响面：`internal/pool/pool.go`、`internal/pool/api.go`、`web/src/pages/Pool.tsx`；调用方（waiyu-baodian / LanguageTv）无需改动鉴权逻辑

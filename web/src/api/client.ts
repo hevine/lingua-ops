@@ -131,6 +131,10 @@ export const api = {
   poolProjects: () => request<{ projects: PoolProject[] }>('/api/pool/projects'),
   poolAddProject: (id: string) =>
     request<{ id: string; token: string }>('/api/pool/projects', { method: 'POST', body: JSON.stringify({ id }) }),
+  poolPatchProject: (id: string, allowDispatch: boolean) =>
+    request<{ id: string; allowDispatch: boolean }>(`/api/pool/projects/${id}`, {
+      method: 'PATCH', body: JSON.stringify({ allowDispatch }),
+    }),
   poolDeleteProject: (id: string) => request<{ deleted: boolean }>(`/api/pool/projects/${id}`, { method: 'DELETE' }),
   poolStats: (days = 14) => request<PoolStats>(`/api/pool/stats?days=${days}`),
   poolDispatchProbe: (projectToken: string, project: string, profile = 'balanced') => {

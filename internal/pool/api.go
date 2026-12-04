@@ -67,6 +67,7 @@ func NewAPI(mod *Module, apiToken string, logger *slog.Logger) *API {
 	mux.HandleFunc("DELETE /api/pool/packs/{id}", a.admin(a.deletePack))
 	mux.HandleFunc("GET /api/pool/projects", a.admin(a.listProjects))
 	mux.HandleFunc("POST /api/pool/projects", a.admin(a.addProject))
+	mux.HandleFunc("PATCH /api/pool/projects/{id}", a.admin(a.patchProject))
 	mux.HandleFunc("DELETE /api/pool/projects/{id}", a.admin(a.deleteProject))
 	mux.HandleFunc("GET /api/pool/stats", a.admin(a.stats))
 
@@ -85,17 +86,23 @@ func (a *API) bearer(r *http.Request) string {
 
 // requireProject authenticates a pool consumer. The project query param must
 // agree with the token to prevent one project reading another's candidates.
+// A token that resolves to a disabled project gets a distinct message so the
+// caller knows to flip the switch in the panel instead of rotating its key.
 func (a *API) requireProject(w http.ResponseWriter, r *http.Request) (string, bool) {
-	project, ok := a.mod.AuthenticateProject(a.bearer(r))
+	project, ok := a.mod.ProjectByToken(a.bearer(r))
 	if !ok {
 		httpx.Fail(w, r, apperr.Forbidden("pool_unauthorized", "项目令牌缺失或无效"))
 		return "", false
 	}
-	if asked := r.URL.Query().Get("project"); asked != "" && asked != project {
+	if !project.AllowDispatch {
+		httpx.Fail(w, r, apperr.Forbidden("pool_project_disabled", "该调用方已在服务治理台被停用，暂不允许使用模型池"))
+		return "", false
+	}
+	if asked := r.URL.Query().Get("project"); asked != "" && asked != project.ID {
 		httpx.Fail(w, r, apperr.Forbidden("pool_project_mismatch", "令牌与 project 参数不一致"))
 		return "", false
 	}
-	return project, true
+	return project.ID, true
 }
 
 // admin wraps a panel handler with the console-wide token check.
@@ -467,12 +474,15 @@ func (a *API) deletePack(w http.ResponseWriter, r *http.Request) {
 func (a *API) listProjects(w http.ResponseWriter, r *http.Request) {
 	projects := a.mod.ListProjects()
 	type projectView struct {
-		ID        string    `json:"id"`
-		CreatedAt time.Time `json:"createdAt"`
+		ID            string    `json:"id"`
+		AllowDispatch bool      `json:"allowDispatch"`
+		CreatedAt     time.Time `json:"createdAt"`
 	}
 	out := make([]projectView, 0, len(projects))
 	for _, project := range projects {
-		out = append(out, projectView{ID: project.ID, CreatedAt: project.CreatedAt})
+		out = append(out, projectView{
+			ID: project.ID, AllowDispatch: project.AllowDispatch, CreatedAt: project.CreatedAt,
+		})
 	}
 	httpx.OK(w, map[string]any{"projects": out})
 }
@@ -494,6 +504,27 @@ func (a *API) addProject(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusCreated, httpx.Envelope{Data: map[string]any{
 		"id": body.ID, "token": token,
 	}})
+}
+
+// patchProject flips the per-project caller gate. Body: {"allowDispatch":bool}.
+func (a *API) patchProject(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		AllowDispatch *bool `json:"allowDispatch"`
+	}
+	if err := decodeBody(r, &body); err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	if body.AllowDispatch == nil {
+		httpx.Fail(w, r, apperr.Invalid("invalid_project", "allowDispatch 必填"))
+		return
+	}
+	id := r.PathValue("id")
+	if err := a.mod.SetProjectAllowDispatch(id, *body.AllowDispatch); err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	httpx.OK(w, map[string]any{"id": id, "allowDispatch": *body.AllowDispatch})
 }
 
 func (a *API) deleteProject(w http.ResponseWriter, r *http.Request) {
