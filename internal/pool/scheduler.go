@@ -312,6 +312,32 @@ func urgentExpiryMs(packs []PackView, providerID, model string, now time.Time) i
 // continuing would fall into pay-as-you-go billing. The universal pack ('*')
 // cannot prove platform ownership, so it only participates in display and
 // urgency ordering. Non-token packs are observation-only and never stop lines.
+// providerUniversalStopped covers the shared-grant case: a provider whose token
+// budget is expressed ONLY as universal ('*') packs has no per-model
+// granularity, so the whole platform must stop once every universal pack is
+// dead. Providers that also have explicit packs keep the existing per-model
+// semantics (universal stays display/urgency-only).
+func providerUniversalStopped(packs []PackView, providerID string, now time.Time) bool {
+	if providerID == "" {
+		return false
+	}
+	hasUniversal, hasExplicit, alive := false, false, false
+	for _, view := range packs {
+		if view.ProviderID != providerID || !isTokenUnit(view.Pack) {
+			continue
+		}
+		if view.Model == "*" {
+			hasUniversal = true
+			if view.Enabled && !view.Expired && view.RemainingTokens > 0 {
+				alive = true
+			}
+		} else {
+			hasExplicit = true
+		}
+	}
+	return hasUniversal && !hasExplicit && !alive
+}
+
 func modelPackStopped(packs []PackView, model string, now time.Time) bool {
 	if model == "" || model == "*" {
 		return false
@@ -353,7 +379,7 @@ func (m *Module) Dispatch(profile RunProfile, exclude map[string]bool) (lines []
 			continue
 		}
 		seenModel[line.Model] = true
-		if modelPackStopped(packs, line.Model, now) {
+		if modelPackStopped(packs, line.Model, now) || providerUniversalStopped(packs, line.ProviderID, now) {
 			stoppedModels = append(stoppedModels, line.Model)
 		}
 	}
@@ -381,7 +407,7 @@ func (m *Module) Dispatch(profile RunProfile, exclude map[string]bool) (lines []
 		}
 		base = append(base, dispatchLine{
 			candidate: candidateOf(line, plain, m.providerProtocol(line.ProviderID)),
-			stopped:   modelPackStopped(packs, line.Model, now),
+			stopped:   modelPackStopped(packs, line.Model, now) || providerUniversalStopped(packs, line.ProviderID, now),
 			priority:  line.Priority,
 			createdAt: line.CreatedAt,
 		})
