@@ -50,6 +50,97 @@ git worktree add ../proj-qoder -b refactor/T-002-export-layer
 
 ## 交接卡
 
+### [LT-R030-FELLBACK] dispatch 响应透出 fellBack
+- 状态：已上线（2026-12-05 09:3x：r15 二进制重启 :8787，languageTV 已手动拉起，真实 dispatch 验证 fellBack 字段生效；待 review）
+- 上游：用户 → 下游：WorkBuddy（已完成，客户端配套 F-008）
+- 分支 / 工作区：治理台主工作区（未提交，待 review）
+- 契约
+  - 范围：`GET /api/pool/dispatch` 响应体新增 `fellBack: boolean`——`dispatch()` 内部早已算出该值并写进日志，但没进响应体，客户端无从判断手里的线路是否「非目标画像的回落」（vision 筛空 → 文本线路）。
+  - 边界：不改画像规则、不改回落行为本身（仍回落到非思考文本线路）；不改 stoppedModels/leaseId/ttlMs/retryAfterMs 等既有字段；不改治理台前端展示（调用方是 languageTV）。
+  - 接口 / 数据口径：`data.fellBack: boolean` 恒返回（不是 omitempty）；vision 命中视觉线路时为 false，vision 筛空回落时为 true。
+  - 验收标准：`TestDispatchHTTPExposesFellBack` 断言两种取值；`go vet ./...`、`go test ./... -count=1`、`go build` 全绿。
+- 交付物
+  - 改动文件：`internal/pool/api.go`（响应体 + 注释）、`internal/pool/pool_test.go`（新增 HTTP 层测试）
+  - 证据：`go vet ./...` 无输出；`go test ./... -count=1` 全 ok（`internal/pool` 1.754s）；`go build -o /tmp/lingua-ops-fellback ./cmd/lingua-ops` 成功（12M）。
+- 备注（坑、待确认项）：
+  - 改动只在二进制里生效，:8787 需重启才对客户端可见；重启会连带 managed 子进程，languageTV `autoStart=false` 需手动 `POST /api/services/languageTV/start`（沿用 r12 重启方案，见本文件 R-011 备注）。
+  - 客户端有 30s dispatch 缓存，重启后客户端最快半分钟内拿到带 fellBack 的新响应。
+  - 同模型双线路（zhipu glm-5.3-flash 两条）是另一个结构性问题，本次未动。
+
+### [R-011] 模型池沙箱：写保护 / 调用方隔离 / 测试隔离
+- 状态：待验收（代码与本地验证完成，待 review 后上线）
+- 上游：用户 → 下游：WorkBuddy（已完成）
+- 分支 / 工作区：治理台工作区（未提交，待 review）
+- 契约
+  - 范围：
+    1. 四类资产 DELETE 改软删除，快照进 `data/pool/trash.json`，写前快照进 `data/pool/audit.jsonl`；新增回收站列表/恢复/永久删除与审计查询端点
+    2. `POOL_READ_ONLY` / `APP_READ_ONLY` 冻结所有池写端点；调度与上报不受影响
+    3. 项目级 `allowedLineIds` 白名单 + `sandbox` 标记，线路 `sandbox` 标记；dispatch 双向隔离，沙箱上报不挂生产冷却
+  - 边界：不改额度扣减与资源包算法；不做用户级 RBAC（沿用单一 admin 令牌）；不改 languageTV
+  - 接口：`GET /api/pool/trash`、`POST /api/pool/trash/{kind}/{id}/restore`、`DELETE /api/pool/trash/{kind}/{id}`、`GET /api/pool/audit?limit=`；`PATCH /api/pool/projects/{id}` 增 `sandbox` / `allowedLineIds`；`POST/PATCH /api/pool/lines` 增 `sandbox`
+  - 验收标准：见 TASKS.md R-011
+- 交付物
+  - 改动文件：`internal/pool/sandbox.go`（新增）、`api.go`、`pool.go`、`scheduler.go`、`usage.go`、`pool_test.go`、`internal/config/config.go`、`AGENTS/TASKS.md`
+  - 证据：`gofmt -d` 全库干净；`go vet ./...` 无告警；`go test ./... -count=1` 全 ok（新增 5 用例）；`go build -o /tmp/lingua-ops-r009` 成功；隔离 :8791 实测生产 dispatch 只出生产线、沙箱项目只出沙箱线、白名单生效、删除进回收站并可恢复、审计 4 条；:8792 实测只读 POST 403/pool_read_only
+- 备注（坑、待确认项）：
+  - 回收站是独立文件而非软删除字段，因此**无需状态迁移**，恢复保留原 ID 与封存令牌；永久删除才不可恢复
+  - 历史上 `gofmt` 对若干旧行有差异，本次已顺手格式化到一致（纯排版）
+  - 需要 Trae review 后用新二进制重启 :8787；线上数据目录会首次生成 trash.json / audit.jsonl
+
+---
+
+### [R-012] 模型池消耗分析（ECharts）
+- 状态：待验收（代码与本地验证完成，待 review 后上线）
+- 上游：用户 → 下游：WorkBuddy（已完成）
+- 分支 / 工作区：治理台工作区（未提交，待 review）
+- 契约
+  - 范围：左侧「模型池」改二级菜单（线路与资源包 / 消耗分析），新增 `/pool/usage` 页，ECharts 渲染趋势、项目、用途、模型类型、能力档位、模型形态、成功率、延迟、项目×用途热力图；后端 stats 扩展聚合维度
+  - 边界：不引入 echarts-for-react（直接实例化 + ResizeObserver）；ECharts 走 `echarts/core` 按需注册（仅 5 种图 + 5 个组件），页面 `React.lazy` 单独切包；不做导出与自定义看板；沙箱账单独列示不并入生产
+  - 接口：`GET /api/pool/stats?days=7|14|30` 返回 `days` + `summary`
+  - 验收标准：见 TASKS.md R-012
+- 交付物
+  - 改动文件：`web/src/pages/PoolUsage.tsx`（新增）、`web/src/App.tsx`、`web/src/api/types.ts`、`web/src/api/client.ts`、`web/src/styles/glass.css`、`web/package.json`、`internal/pool/usage.go`、`AGENTS/TASKS.md`
+  - 证据：`npm run build` 通过（tsc + vite，654 modules）；产物体积 `index.js 402.74kB / gzip 124.54kB`、`PoolUsage.js 621.10kB / gzip 211.91kB`、`index.css 58.79kB`，`index.html` 只引主包、无 modulepreload；隔离实例 :8793 实测 `/assets/PoolUsage-*.js` 返回 200（621103 bytes），`/api/pool/stats` 200；无头 Chrome（CDP）从总览点「消耗分析」：`location.pathname` 为 `#/pool/usage`、11 个 canvas、9 张图全部绘制、生产/沙箱口径与 P95 数值正确、控制台 0 异常
+- 备注（坑、待确认项）：ECharts 全量引入曾把 JS 从 ~0.4MB 推到 1.54MB，已改 `echarts/core` + `use([...])` 按需注册（Line/Bar/Pie/Gauge/Heatmap + Grid/Tooltip/Legend/Title/VisualMap + CanvasRenderer），并给 `/pool/usage` 加 `React.lazy`，主包回到 402.74kB、图表包只在进页面时下载；新增图表类型时记得同步在 `echarts.use` 里注册，否则会抛「Component xxx is used but not imported」。图表颜色在运行时从 CSS 变量读取，跟随明暗主题
+
+---
+
+### [R-009] 七牛云接入 + 500 万 tokens 共享包（耗尽停线）
+- 状态：待验收（数据已上线；仅差平台 Key 一步）
+- 上游：用户 → 下游：Trae（已完成）
+- 分支 / 工作区：`feat/R-009-qiniu-quota-stop`（数据为运行时状态，不在 Git）
+- 契约
+  - 范围：
+    1. 新增厂商 `qiniu`（七牛云，OpenAI 兼容，`https://api.qnaigc.com/v1`）
+    2. 登记 10 条主力 LLM 线路（p30–p39）：deepseek-v4.1-flash / qwen3.8-flash-next / glm-5.3-flash / minimax-m2.5 / kimi-k3 / glm-5.4 / qwen4-max / deepseek-v4-pro / doubao-seed-2-1-pro / step-5
+    3. 新增共享通用包 `*`：4,900,000 tokens（官方 500 万留 2% 安全余量），到期 2027-12-04
+    4. 调度新增 `providerUniversalStopped`：只有通用包、没有显式包的平台，通用包耗尽/过期/停用后整平台停线
+  - 边界：不做七牛云账户侧扣费控制；不改其它厂商已有显式包语义
+  - 验收标准：见 TASKS.md R-009
+- 交付物
+  - 改动文件：`internal/pool/scheduler.go`、`internal/pool/scheduler_universal_test.go`（新增）
+  - 证据：`go test ./internal/pool/ -run TestProviderUniversalPackStopsLines` 通过；`go test ./...` 全绿；线上 r11 已运行；`GET https://api.qnaigc.com/v1/models` 实测返回 95 个模型 / 91 个 available，10 条线路模型名全部在列表中
+- 备注（待确认项）：
+  - **平台统一 Key 尚未填写**：面板池管理 → 七牛云 → 填 API Key 后 10 条线路才参与调度（当前 `keyMasked` 为空，dispatch 自动跳过）
+  - 额度安全：本地按 490 万停线；七牛云官方“资源包用完自动转按量”，建议账户保持 0 余额且不绑定支付方式/信用额度，作为第二道保险
+
+---
+
+### [LT-R005-LEASE] 配合 languageTV R-005：usage/failure 接收 leaseId
+- 状态：待验收（代码 + 本地验证完成，待 review 后上线）
+- 上游：WorkBuddy（代码已写并验证） → 下游：Trae
+- 分支 / 工作区：治理台工作区（未提交，待 review）
+- 契约
+  - 范围：`usageRequest` / `failureRequest` 增加 `leaseId`；`UsageRecord.LeaseID` 随 usage 落 `data/pool/usage-<日>.jsonl`；新增 `TestUsageAndFailureAcceptLeaseID`
+  - 边界：不改额度扣减、冷却分类、dispatch 返回结构（leaseId 早已在 dispatch 响应里）
+  - 验收标准：见 TASKS.md LT-R005-LEASE
+- 交付物
+  - 改动文件：`internal/pool/api.go`、`internal/pool/usage.go`、`internal/pool/pool_test.go`、`AGENTS/TASKS.md`
+  - 证据：`gofmt -d` 对本次改动无差异（仅历史行有差异，未改）；`go vet ./internal/pool/` 无告警；`go test ./internal/pool/ -run TestUsageAndFailureAcceptLeaseID -count=1` 通过；`go test ./... -count=1` 全 ok；`go build -o /tmp/lingua-ops-r005 ./cmd/lingua-ops` 成功；languageTV 侧 `npm run check:dispatch` 17/17 已验证调用方确实发送 `leaseId`
+- 备注（坑、待确认项）：Go 1.27.4 已装至 `~/sdk/go/bin` 并写入 `~/.zshrc` PATH；非交互 shell 需用绝对路径。仍需 Trae review 后用新二进制重启 :8787，languageTV 的上报才会真正落账
+
+---
+
 ### [R-008] 模型池分类筛选 + 项目级「允许调用」开关
 - 状态：待验收
 - 上游：用户 → 下游：Trae（已完成）
