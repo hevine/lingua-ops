@@ -6,6 +6,8 @@ data/
 # local secrets
 .env
 .env.local
+# 配置备份（含 APP_API_TOKEN 等密钥值），仅留本机
+.env.bak-*
 
 # frontend
 web/node_modules/
