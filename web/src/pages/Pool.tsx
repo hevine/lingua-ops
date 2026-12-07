@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Button, EmptyState, Field, Select } from '@waiyubaodian/ui-kit'
 import { api, ApiError } from '../api/client'
-import type { PoolLine, PoolPack, PoolProvider } from '../api/types'
+import type { PoolLine, PoolPack, PoolProject, PoolProvider, PoolTrashEntry } from '../api/types'
 import { useLive } from '../hooks/useLive'
 import { relative } from '../lib/format'
 import { Panel, SectionHead } from '../components/Glass'
@@ -71,15 +71,21 @@ export default function Pool() {
   const [activeModality, setActiveModality] = useState('all')
   const [editingLine, setEditingLine] = useState<PoolLine | 'new' | null>(null)
   const [editingPack, setEditingPack] = useState<PoolPack | 'new' | null>(null)
+  const [readOnly, setReadOnly] = useState(false)
+  const [trash, setTrash] = useState<PoolTrashEntry[]>([])
+  const [pendingDelete, setPendingDelete] = useState<{ label: string; detail: string; run: () => Promise<void> } | null>(null)
 
   const load = useCallback(async () => {
     try {
-      const [providerRes, lineRes, packRes] = await Promise.all([
-        api.poolProviders(), api.poolLines(), api.poolPacks(),
+      const [providerRes, lineRes, packRes, trashRes] = await Promise.all([
+        api.poolProviders(), api.poolLines(), api.poolPacks(), api.poolTrash(),
       ])
       setProviders(providerRes.providers)
       setLines(lineRes.lines)
       setPacks(packRes.packs)
+      // 后端旧版本对空回收站会返回 null（nil slice），这里兜一层，避免整页被 ErrorBoundary 接住
+      setTrash(trashRes.entries ?? [])
+      setReadOnly(trashRes.readOnly)
     } catch (err) {
       pushToast((err as ApiError).message, 'error')
     }
@@ -207,6 +213,12 @@ export default function Pool() {
 
   return (
     <div className="col" style={{ gap: 16 }}>
+      {readOnly && (
+        <div className="alert-item warning">
+          <span className="sev" />
+          只读沙箱模式已开启（POOL_READ_ONLY / APP_READ_ONLY）：线路、资源包、项目与回收站的写操作已冻结，调度与上报不受影响。
+        </div>
+      )}
       <Panel tight>
         <div className="row" style={{ gap: 18 }}>
           <Stat label="对话线路可用" value={`${readyCount}/${lines.filter((l) => l.modality === 'llm').length}`} color="var(--ok)" />
@@ -264,7 +276,7 @@ export default function Pool() {
         <SectionHead
           title={activeTab === 'other' ? '线路（未登记平台的存量线路）' : '线路（Key 池）'}
           sub="一条线路 = 平台 + Key + 模型；按优先级排队，快到期的资源包覆盖的线路自动优先。非对话线路不参与聊天调度"
-          right={<Button size="sm" variant="primary" leading={<Icon name="plus" size={13} />} onClick={() => setEditingLine('new')}>新增线路</Button>}
+          right={<Button size="sm" variant="primary" leading={<Icon name="plus" size={13} />} onClick={() => setEditingLine('new')} disabled={readOnly}>新增线路</Button>}
         />
         {visibleLines.length === 0 && (
           <EmptyState
@@ -280,7 +292,11 @@ export default function Pool() {
               onMove={(dir) => { void move(line, dir) }}
               onEdit={() => setEditingLine(line)}
               onReset={() => { void resetLine(line) }}
-              onDelete={() => { void removeLine(line) }}
+              onDelete={() => setPendingDelete({
+                label: line.label,
+                detail: `线路 ${line.model}（${line.id}）将移入回收站，可随时恢复；审计会保留删除前快照。`,
+                run: () => removeLine(line),
+              })}
               onTest={() => { void testLine(line) }}
               first={index === 0}
               last={index === visibleLines.length - 1}
@@ -293,19 +309,57 @@ export default function Pool() {
         <SectionHead
           title="资源包（额度）"
           sub="token 包按快照后的真实消耗估算（先到期先扣）；字符/分钟/小时/张数包先登记观测，不自动扣减、不参与停线"
-          right={<Button size="sm" variant="primary" leading={<Icon name="plus" size={13} />} onClick={() => setEditingPack('new')}>新增资源包</Button>}
+          right={<Button size="sm" variant="primary" leading={<Icon name="plus" size={13} />} onClick={() => setEditingPack('new')} disabled={readOnly}>新增资源包</Button>}
         />
         {visiblePacks.length === 0 && (
           <EmptyState title="还没有资源包" hint="把平台赠送的额度包录入这里，调度会优先烧快到期的 token 包" compact />
         )}
         <div className="col" style={{ gap: 8 }}>
           {visiblePacks.map((pack) => (
-            <PackRow key={pack.id} pack={pack} onEdit={() => setEditingPack(pack)} onDelete={() => { void removePack(pack) }} />
+            <PackRow
+              key={pack.id} pack={pack} onEdit={() => setEditingPack(pack)}
+              onDelete={() => setPendingDelete({
+                label: pack.label,
+                detail: `资源包 ${pack.id} 将移入回收站，可随时恢复；审计会保留删除前快照。`,
+                run: () => removePack(pack),
+              })}
+            />
           ))}
         </div>
       </Panel>
 
-      <ProjectsPanel onChanged={load} />
+      <ProjectsPanel onChanged={load} readOnly={readOnly} lines={lines} />
+
+      <Panel>
+        <SectionHead title="回收站与审计" sub="删除并非不可逆：快照留档，恢复保留原 ID 与封存令牌" />
+        <TrashPanel entries={trash} readOnly={readOnly} onChanged={load} />
+      </Panel>
+
+      <Modal
+        open={pendingDelete !== null}
+        onClose={() => setPendingDelete(null)}
+        title={`确认删除：${pendingDelete?.label ?? ''}`}
+        footer={
+          <>
+            <Button onClick={() => setPendingDelete(null)}>取消</Button>
+            <Button
+              variant="danger"
+              onClick={() => {
+                const target = pendingDelete
+                setPendingDelete(null)
+                if (target) void target.run()
+              }}
+            >
+              移入回收站
+            </Button>
+          </>
+        }
+      >
+        <div className="col" style={{ gap: 10 }}>
+          <div>{pendingDelete?.detail}</div>
+          <div className="tiny muted">此操作会写入审计日志；如需彻底清除，请在回收站中再次确认。</div>
+        </div>
+      </Modal>
 
       <LineModal
         key={String(editingLine === 'new' ? 'new' : editingLine?.id ?? 'closed')}
@@ -491,6 +545,7 @@ function LineRow({
           <span className="chip outline" style={{ height: 18, color: mod.color }}>{mod.label}</span>
           <span className="chip outline" style={{ height: 18 }}>{line.providerId}</span>
           <span className="mono tiny muted">{line.model}</span>
+          {line.sandbox && <span className="chip outline" style={{ height: 18, color: '#c084fc' }}>沙箱</span>}
           {!line.enabled && <span className="chip outline" style={{ height: 18, color: 'var(--ink-3)' }}>已停用</span>}
           {line.keySource === 'none' && (
             <span className="chip outline" style={{ height: 18, color: 'var(--crit)' }} title="线路与平台统一 Key 均为空，不参与调度">缺 Key</span>
@@ -600,6 +655,7 @@ function LineModal({
   const [modality, setModality] = useState('llm')
   const [priority, setPriority] = useState('')
   const [enabled, setEnabled] = useState(true)
+  const [sandbox, setSandbox] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -611,11 +667,11 @@ function LineModal({
     const initialBase = providers.find((p) => p.id === initialProvider)?.baseUrl ?? 'https://open.bigmodel.cn/api/paas/v4'
     if (isNew) {
       setLabel(''); setProviderId(initialProvider); setBaseUrl(initialBase)
-      setModel(''); setApiKey(''); setModality('llm'); setPriority(''); setEnabled(true)
+      setModel(''); setApiKey(''); setModality('llm'); setPriority(''); setEnabled(true); setSandbox(false)
     } else if (line) {
       setLabel(line.label); setProviderId(line.providerId); setBaseUrl(line.baseUrl)
       setModel(line.model); setApiKey(''); setModality(line.modality || 'llm')
-      setPriority(String(line.priority)); setEnabled(line.enabled)
+      setPriority(String(line.priority)); setEnabled(line.enabled); setSandbox(Boolean(line.sandbox))
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [target, isNew, line])
@@ -633,10 +689,10 @@ function LineModal({
     setError(null)
     try {
       if (isNew) {
-        await api.poolAddLine({ label, providerId, baseUrl, model, apiKey, modality, priority: Number(priority) || undefined, enabled })
+        await api.poolAddLine({ label, providerId, baseUrl, model, apiKey, modality, sandbox, priority: Number(priority) || undefined, enabled })
       } else if (line) {
         await api.poolPatchLine(line.id, {
-          label, providerId, baseUrl, model, modality,
+          label, providerId, baseUrl, model, modality, sandbox,
           ...(apiKey ? { apiKey } : {}),
           priority: Number(priority) || line.priority, enabled,
         })
@@ -699,6 +755,10 @@ function LineModal({
         <label className="row" style={{ gap: 8, alignItems: 'center', cursor: 'pointer' }}>
           <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
           <span style={{ fontSize: 12.5 }}>启用（停用的线路不参与调度，但保留配置）</span>
+        </label>
+        <label className="row" style={{ gap: 8, alignItems: 'center', cursor: 'pointer' }}>
+          <input type="checkbox" checked={sandbox} onChange={(e) => setSandbox(e.target.checked)} />
+          <span style={{ fontSize: 12.5 }}>沙箱线路（只对沙箱项目可见，生产项目永不调度到它）</span>
         </label>
         <div className="tiny muted">
           Key 以 AES-256-GCM 密文落盘；非对话模态（向量/语音/图像/3D）只用于面板管理与测通，不进入聊天调度。
@@ -842,12 +902,22 @@ function PackModal({
   )
 }
 
-function ProjectsPanel({ onChanged }: { onChanged: () => void }) {
+function ProjectsPanel({
+  onChanged, readOnly, lines,
+}: {
+  onChanged: () => void
+  readOnly: boolean
+  lines: PoolLine[]
+}) {
   const { pushToast } = useLive()
-  const [projects, setProjects] = useState<{ id: string; allowDispatch: boolean; createdAt: string }[]>([])
+  const [projects, setProjects] = useState<PoolProject[]>([])
   const [creating, setCreating] = useState(false)
   const [newId, setNewId] = useState('')
   const [issued, setIssued] = useState<{ id: string; token: string } | null>(null)
+  const [editing, setEditing] = useState<PoolProject | null>(null)
+  const [sandbox, setSandbox] = useState(false)
+  const [allowedText, setAllowedText] = useState('')
+  const [saving, setSaving] = useState(false)
 
   const load = useCallback(async () => {
     try {
@@ -885,11 +955,38 @@ function ProjectsPanel({ onChanged }: { onChanged: () => void }) {
   const toggleAllow = async (project: { id: string; allowDispatch: boolean }) => {
     const next = !project.allowDispatch
     try {
-      await api.poolPatchProject(project.id, next)
+      await api.poolPatchProject(project.id, { allowDispatch: next })
       pushToast(next ? `已允许 ${project.id} 调用模型池` : `已停用 ${project.id} 的模型池调用`, 'success')
       void load()
     } catch (err) {
       pushToast((err as ApiError).message, 'error')
+    }
+  }
+
+  const openPolicy = (project: PoolProject) => {
+    setEditing(project)
+    setSandbox(Boolean(project.sandbox))
+    setAllowedText((project.allowedLineIds ?? []).join(', '))
+  }
+
+  const savePolicy = async () => {
+    if (!editing) return
+    setSaving(true)
+    try {
+      const ids = allowedText.split(/[,，\s]+/).map((value) => value.trim()).filter(Boolean)
+      await api.poolPatchProject(editing.id, {
+        allowDispatch: editing.allowDispatch,
+        sandbox,
+        allowedLineIds: ids,
+      })
+      pushToast(`已更新 ${editing.id} 的隔离策略`, 'success')
+      setEditing(null)
+      void load()
+      onChanged()
+    } catch (err) {
+      pushToast((err as ApiError).message, 'error')
+    } finally {
+      setSaving(false)
     }
   }
 
@@ -908,22 +1005,25 @@ function ProjectsPanel({ onChanged }: { onChanged: () => void }) {
       <SectionHead
         title="项目注册"
         sub="接入方凭 Bearer 令牌调用 dispatch / usage / failure；「允许调用」是治理台侧开关，关掉即刻切断该调用方，令牌无需轮换"
-        right={<Button size="sm" variant="primary" leading={<Icon name="plus" size={13} />} onClick={() => setCreating(true)}>注册项目</Button>}
+        right={<Button size="sm" variant="primary" leading={<Icon name="plus" size={13} />} onClick={() => setCreating(true)} disabled={readOnly}>注册项目</Button>}
       />
       <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
         {projects.length === 0 && <span className="tiny muted">还没有注册项目——waiyu-baodian 迁移脚本会自动注册并保存令牌。</span>}
         {projects.map((project) => (
           <span key={project.id} className="chip outline row" style={{ height: 26, gap: 6 }}>
             {project.id}
+            {project.sandbox && <span className="badge" style={{ fontSize: 10 }}>沙箱</span>}
             <button
               className="btn sm ghost"
               onClick={() => { void toggleAllow(project) }}
+              disabled={readOnly}
               title={project.allowDispatch ? '当前允许调用；点击停用（令牌保留，可随时恢复）' : '当前已停用；点击恢复调用'}
               style={{ height: 18, padding: '0 4px', color: project.allowDispatch ? 'var(--ok)' : 'var(--ink-3)' }}
             >
               {project.allowDispatch ? '● 允许调用' : '○ 已停用'}
             </button>
-            <button className="btn sm ghost" onClick={() => { void remove(project.id) }} style={{ height: 18, padding: '0 4px' }}>吊销</button>
+            <button className="btn sm ghost" onClick={() => openPolicy(project)} disabled={readOnly} style={{ height: 18, padding: '0 4px' }}>策略</button>
+            <button className="btn sm ghost" onClick={() => { void remove(project.id) }} disabled={readOnly} style={{ height: 18, padding: '0 4px' }}>吊销</button>
           </span>
         ))}
       </div>
@@ -946,6 +1046,34 @@ function ProjectsPanel({ onChanged }: { onChanged: () => void }) {
       </Modal>
 
       <Modal
+        open={editing !== null}
+        onClose={() => setEditing(null)}
+        title={`隔离策略：${editing?.id ?? ''}`}
+        footer={
+          <>
+            <Button onClick={() => setEditing(null)}>取消</Button>
+            <Button variant="primary" onClick={() => { void savePolicy() }} loading={saving}>保存策略</Button>
+          </>
+        }
+      >
+        <div className="col" style={{ gap: 12 }}>
+          <label className="row" style={{ gap: 8, alignItems: 'center', cursor: 'pointer' }}>
+            <input type="checkbox" checked={sandbox} onChange={(e) => setSandbox(e.target.checked)} />
+            <span style={{ fontSize: 12.5 }}>沙箱项目（只拿沙箱线路，失败不挂生产冷却不清成功计数）</span>
+          </label>
+          <Field
+            label="线路白名单（逗号分隔，留空 = 不限制）"
+            size="sm" value={allowedText} onChange={setAllowedText}
+            placeholder="例如：L1, L2"
+          />
+          <div className="tiny muted">
+            可选线路：{lines.slice(0, 12).map((line) => `${line.id}${line.sandbox ? '(沙箱)' : ''}`).join(' · ') || '暂无'}
+            。白名单只影响 dispatch 可见范围，不改变线路本身的状态。
+          </div>
+        </div>
+      </Modal>
+
+      <Modal
         open={Boolean(issued)}
         onClose={() => setIssued(null)}
         title={`项目令牌：${issued?.id}`}
@@ -964,5 +1092,56 @@ function ProjectsPanel({ onChanged }: { onChanged: () => void }) {
         </div>
       </Modal>
     </Panel>
+  )
+}
+
+const TRASH_LABEL: Record<string, string> = {
+  lines: '线路', packs: '资源包', projects: '项目', providers: '平台',
+}
+
+function TrashPanel({
+  entries, readOnly, onChanged,
+}: {
+  entries: PoolTrashEntry[]
+  readOnly: boolean
+  onChanged: () => void
+}) {
+  const { pushToast } = useLive()
+  const [busy, setBusy] = useState('')
+
+  const act = async (kind: string, id: string, purge: boolean) => {
+    if (purge && !window.confirm(`彻底删除 ${TRASH_LABEL[kind] ?? kind} ${id}？此操作不可恢复。`)) return
+    setBusy(id)
+    try {
+      if (purge) await api.poolPurge(kind, id)
+      else await api.poolRestore(kind, id)
+      pushToast(purge ? '已从回收站永久删除' : '已恢复，原 ID 与令牌保持不变', 'success')
+      onChanged()
+    } catch (err) {
+      pushToast((err as ApiError).message, 'error')
+    } finally {
+      setBusy('')
+    }
+  }
+
+  // entries 类型上允许 null（旧后端空回收站返回 nil slice），这里统一收敛成数组
+  const list = entries ?? []
+  if (list.length === 0) {
+    return <div className="tiny muted" style={{ padding: '8px 0' }}>回收站是空的。删除的线路 / 资源包 / 项目会先留在这里。</div>
+  }
+  return (
+    <div className="col" style={{ gap: 6 }}>
+      {list.map((entry) => (
+        <div key={`${entry.kind}/${entry.id}`} className="row" style={{ gap: 10, alignItems: 'center' }}>
+          <span className="badge">{TRASH_LABEL[entry.kind] ?? entry.kind}</span>
+          <strong style={{ fontSize: 12 }}>{entry.label || entry.id}</strong>
+          <span className="tiny muted mono">{entry.id}</span>
+          <div className="spacer" />
+          <span className="tiny muted">删除于 {relative(entry.deletedAt)}</span>
+          <Button size="sm" disabled={readOnly || busy !== ''} onClick={() => { void act(entry.kind, entry.id, false) }}>恢复</Button>
+          <Button size="sm" variant="danger" disabled={readOnly || busy !== ''} onClick={() => { void act(entry.kind, entry.id, true) }}>永久删除</Button>
+        </div>
+      ))}
+    </div>
   )
 }
