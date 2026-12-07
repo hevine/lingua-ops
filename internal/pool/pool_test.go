@@ -82,13 +82,13 @@ func TestCapabilitiesOfMatchesTS(t *testing.T) {
 		thinking ThinkingControl
 		tier     LineTier
 	}{
-		{"glm-5.3-flash", "", KindText, ThinkingAlways, TierFlash},    // GLM-5 系始终思考 + flash 档
+		{"glm-5.3-flash", "", KindText, ThinkingAlways, TierFlash}, // GLM-5 系始终思考 + flash 档
 		{"glm-5.3-flashx", "", KindText, ThinkingAlways, TierFlash},
 		{"glm-4.7-flash", "", KindText, ThinkingToggleable, TierFlash},
-		{"glm-4.5-air", "", KindText, ThinkingToggleable, TierFlash},  // air 档
+		{"glm-4.5-air", "", KindText, ThinkingToggleable, TierFlash}, // air 档
 		{"glm-4v-flash", "", KindVision, ThinkingToggleable, TierFlash},
 		{"glm-4.5-turbo", "", KindText, ThinkingToggleable, TierFlash},
-		{"hy3", "", KindText, ThinkingToggleable, TierStandard},       // 别名认不出，放行 standard
+		{"hy3", "", KindText, ThinkingToggleable, TierStandard}, // 别名认不出，放行 standard
 		{"hy4", "", KindText, ThinkingToggleable, TierStandard},
 		{"glm-4.7", "", KindText, ThinkingToggleable, TierStandard},
 		{"glm-4.7-pro", "", KindText, ThinkingToggleable, TierPro},
@@ -296,21 +296,23 @@ func TestDispatchProfileRules(t *testing.T) {
 	m := newTestModule(t)
 	now := time.Now()
 	line := func(id, model string, priority int) Line {
-		return Line{ID: id, ProviderID: "zhipu", Model: model, KeyCipher: Seal(m.key, "sk-" + id), Priority: priority, Enabled: true, Status: StatusReady, CreatedAt: now}
+		return Line{ID: id, ProviderID: "zhipu", Model: model, KeyCipher: Seal(m.key, "sk-"+id), Priority: priority, Enabled: true, Status: StatusReady, CreatedAt: now}
 	}
 	// 优先级顺序：vision < always-thinking < flash 正常 < pro
 	m.state.Lines = []Line{
 		line("V", "glm-4v-flash", 10),
-		line("T", "glm-5.3-flash", 20),  // always thinking + flash tier
-		line("F", "glm-4.7-flash", 30),  // toggleable + flash tier
-		line("P", "glm-4.7-pro", 40),    // toggleable + pro tier
+		line("T", "glm-5.3-flash", 20), // always thinking + flash tier
+		line("F", "glm-4.7-flash", 30), // toggleable + flash tier
+		line("P", "glm-4.7-pro", 40),   // toggleable + pro tier
 	}
 
-	if q, _, _ := m.Dispatch(ProfileInteractive, nil); q[0].KeyID != "F" || q[1].KeyID != "P" || q[2].KeyID != "T" {
-		t.Fatalf("interactive: 视觉排除、思考不可关垫后: %v", keyIDs(q))
+	if q, _, _ := m.Dispatch(ProfileInteractive, nil); len(q) != 2 || q[0].KeyID != "F" || q[1].KeyID != "P" {
+		t.Fatalf("interactive: 视觉与思考不可关都要排除: %v", keyIDs(q))
 	}
+	// 长输出同样硬排除思考不可关的线路：实测它会把 16000 tokens 全烧在 reasoning 上、
+	// 正文 0 字符（详见 scheduler_universal_test.go TestLongOutputExcludesAlwaysThinking）。
 	if q, _, _ := m.Dispatch(ProfileLongOutput, nil); len(q) != 2 || q[0].KeyID != "F" || q[1].KeyID != "P" {
-		t.Fatalf("long-output: 思考不可关应硬排除: %v", keyIDs(q))
+		t.Fatalf("long-output: 视觉与思考不可关都要排除: %v", keyIDs(q))
 	}
 	// deep 是「稳定」排序：P 提到最前，T/F 同为 flash 档，保持号池优先级原序
 	if q, _, _ := m.Dispatch(ProfileDeep, nil); q[0].KeyID != "P" || q[1].KeyID != "T" || q[2].KeyID != "F" {
@@ -333,6 +335,54 @@ func keyIDs(lines []Candidate) []string {
 		out = append(out, l.KeyID)
 	}
 	return out
+}
+
+// HTTP 层：画像筛空回落时，dispatch 响应必须带 fellBack=true，
+// 否则客户端无从判断手里的候选是不是「非目标画像」的文本线路。
+func TestDispatchHTTPExposesFellBack(t *testing.T) {
+	m := newTestModule(t)
+	_, token, err := m.IssueProject("languageTV")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	// 池里只有一条视觉专用线路：vision 画像命中（不回落），interactive 筛空后回落文本。
+	m.state.Lines = []Line{{
+		ID: "V1", ProviderID: "zhipu", Model: "glm-4v-flash", KeyCipher: Seal(m.key, "sk-V1"),
+		Priority: 10, Enabled: true, Status: StatusReady, CreatedAt: now,
+	}}
+	api := NewAPI(m, "", nil)
+
+	call := func(profile string) map[string]any {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet,
+			"/api/pool/dispatch?project=languageTV&profile="+profile, nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		rec := httptest.NewRecorder()
+		api.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: 期望 200，得到 %d %s", profile, rec.Code, rec.Body.String())
+		}
+		var resp struct {
+			Data map[string]any `json:"data"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+			t.Fatal(err)
+		}
+		return resp.Data
+	}
+
+	vision := call("vision")
+	if vision["fellBack"] != false {
+		t.Fatalf("vision 命中视觉线路，fellBack 应为 false，得到 %v", vision["fellBack"])
+	}
+	interactive := call("interactive")
+	if interactive["fellBack"] != true {
+		t.Fatalf("interactive 筛空回落，fellBack 应为 true，得到 %v", interactive["fellBack"])
+	}
+	if _, ok := interactive["fellBack"]; !ok {
+		t.Fatal("dispatch 响应缺少 fellBack 字段")
+	}
 }
 
 func TestClassifyFailureMatchesTS(t *testing.T) {
@@ -492,11 +542,208 @@ func TestProjectDispatchGateHTTP(t *testing.T) {
 	}
 }
 
+// languageTV R-005: usage/failure 上报的 leaseId 必须被治理台接收并落进账本。
+func TestUsageAndFailureAcceptLeaseID(t *testing.T) {
+	m := newTestModule(t)
+	_, token, err := m.IssueProject("languageTV")
+	if err != nil {
+		t.Fatal(err)
+	}
+	api := NewAPI(m, "", nil)
+
+	post := func(path, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, path+"?project=languageTV", strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		api.ServeHTTP(rec, req)
+		return rec
+	}
+
+	usageBody := `{"keyId":"L1","providerId":"zhipu","model":"glm-a","promptTokens":10,"completionTokens":5,"latencyMs":12,"ok":true,"leaseId":"lease-abc"}`
+	if rec := post("/api/pool/usage", usageBody); rec.Code != http.StatusOK {
+		t.Fatalf("usage 应 200, got %d %s", rec.Code, rec.Body.String())
+	}
+	m.usage.mu.Lock()
+	all := append([]UsageRecord(nil), m.usage.all...)
+	m.usage.mu.Unlock()
+	if len(all) == 0 || all[len(all)-1].LeaseID != "lease-abc" {
+		t.Fatalf("usage 记录应带上 leaseId: %+v", all)
+	}
+
+	failureBody := `{"keyId":"L1","providerId":"zhipu","model":"glm-a","status":429,"message":"rate limited","leaseId":"lease-abc"}`
+	if rec := post("/api/pool/failure", failureBody); rec.Code != http.StatusOK {
+		t.Fatalf("failure 应 200, got %d %s", rec.Code, rec.Body.String())
+	}
+	var failure failureRequest
+	if err := json.Unmarshal([]byte(failureBody), &failure); err != nil || failure.LeaseID != "lease-abc" {
+		t.Fatalf("failure 请求应解析出 leaseId: %+v %v", failure, err)
+	}
+}
+
+// R-009: 删除不是不可逆操作 —— 快照进回收站，恢复保留原 id 与封存的令牌。
+func TestSoftDeleteTrashAndRestore(t *testing.T) {
+	m := newTestModule(t)
+	now := time.Now()
+	m.state.Lines = []Line{{
+		ID: "L1", Label: "测试线", ProviderID: "zhipu", Model: "glm-a",
+		Enabled: true, Status: StatusReady, CreatedAt: now, UpdatedAt: now,
+	}}
+	if err := m.DeleteLine("L1"); err != nil {
+		t.Fatal(err)
+	}
+	if m.state.lineOf("L1") != nil {
+		t.Fatal("软删除后线路不应还在活动列表")
+	}
+	trash := m.ListTrash()
+	if len(trash) != 1 || trash[0].Kind != KindLine || trash[0].ID != "L1" {
+		t.Fatalf("回收站应有一条线路快照: %+v", trash)
+	}
+	if !strings.Contains(string(trash[0].Data), "测试线") {
+		t.Fatalf("快照应保留原始内容: %s", trash[0].Data)
+	}
+	if err := m.RestoreAsset(KindLine, "L1"); err != nil {
+		t.Fatal(err)
+	}
+	line := m.state.lineOf("L1")
+	if line == nil || line.Label != "测试线" {
+		t.Fatalf("恢复后应拿回原线路: %+v", line)
+	}
+	if len(m.ListTrash()) != 0 {
+		t.Fatal("恢复后回收站应清空")
+	}
+	audit := m.ListAudit(10)
+	if len(audit) < 2 || audit[0].Action != "restore" {
+		t.Fatalf("审计应记录恢复动作: %+v", audit)
+	}
+	if audit[1].Action != "delete" || audit[1].Snapshot == nil {
+		t.Fatalf("删除审计应保留删除前快照: %+v", audit[1])
+	}
+}
+
+// R-009: 白名单限制可见线路；沙箱项目与生产项目互不可见。
+func TestDispatchProjectIsolation(t *testing.T) {
+	m := newTestModule(t)
+	now := time.Now()
+	makeLine := func(id, model string, sandbox bool) Line {
+		return Line{
+			ID: id, Label: id, ProviderID: "zhipu", Model: model,
+			KeyCipher: Seal(m.key, "sk-"+id), Modality: ModalityLLM,
+			Enabled: true, Status: StatusReady, Sandbox: sandbox,
+			CreatedAt: now, UpdatedAt: now,
+		}
+	}
+	m.state.Lines = []Line{makeLine("P1", "glm-prod", false), makeLine("S1", "glm-sand", true)}
+
+	prod, _, _ := m.DispatchForProject(Project{ID: "prod", AllowDispatch: true}, ProfileBalanced, nil, ModalityLLM)
+	if len(prod) != 1 || prod[0].KeyID != "P1" {
+		t.Fatalf("生产项目只能拿生产线: %+v", prod)
+	}
+	sand, _, _ := m.DispatchForProject(Project{ID: "sand", AllowDispatch: true, Sandbox: true}, ProfileBalanced, nil, ModalityLLM)
+	if len(sand) != 1 || sand[0].KeyID != "S1" {
+		t.Fatalf("沙箱项目只能拿沙箱线: %+v", sand)
+	}
+	white, _, _ := m.DispatchForProject(Project{ID: "white", AllowDispatch: true, AllowedLineIDs: []string{"P1"}}, ProfileBalanced, nil, ModalityLLM)
+	if len(white) != 1 || white[0].KeyID != "P1" {
+		t.Fatalf("白名单应只放行指定线路: %+v", white)
+	}
+	none, _, _ := m.DispatchForProject(Project{ID: "none", AllowDispatch: true, AllowedLineIDs: []string{"S1"}}, ProfileBalanced, nil, ModalityLLM)
+	if len(none) != 0 {
+		t.Fatalf("白名单指向沙箱线时生产项目应拿不到线路: %+v", none)
+	}
+}
+
+// R-009: 沙箱失败不能给生产线路挂冷却。
+func TestSandboxFailureDoesNotCoolProduction(t *testing.T) {
+	m := newTestModule(t)
+	now := time.Now()
+	m.state.Lines = []Line{{
+		ID: "L1", Label: "L1", ProviderID: "zhipu", Model: "glm-a",
+		KeyCipher: Seal(m.key, "sk-1"), Modality: ModalityLLM,
+		Enabled: true, Status: StatusReady, CreatedAt: now, UpdatedAt: now,
+	}}
+	_, token, err := m.IssueProject("sandbox")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sandbox := true
+	if err := m.SetProjectPolicy("sandbox", ProjectPolicy{Sandbox: &sandbox}); err != nil {
+		t.Fatal(err)
+	}
+	api := NewAPI(m, "", nil)
+	body := `{"keyId":"L1","providerId":"zhipu","model":"glm-a","status":429,"message":"rate limited","leaseId":"lease-1"}`
+	req := httptest.NewRequest(http.MethodPost, "/api/pool/failure?project=sandbox", strings.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	api.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("沙箱失败上报应 200, got %d %s", rec.Code, rec.Body.String())
+	}
+	if m.state.lineOf("L1").Status != StatusReady || m.state.lineOf("L1").CooldownUntil != nil {
+		t.Fatalf("沙箱失败不应让生产线路冷却: %+v", m.state.lineOf("L1"))
+	}
+}
+
+// R-009: 只读沙箱模式冻结所有池写端点，但读接口仍可用。
+func TestPoolReadOnlyGateHTTP(t *testing.T) {
+	m := newTestModule(t)
+	m.cfg.PoolReadOnly = true
+	api := NewAPI(m, "", nil)
+
+	write := httptest.NewRecorder()
+	api.ServeHTTP(write, httptest.NewRequest(http.MethodPost, "/api/pool/lines", strings.NewReader("{}")))
+	if write.Code != http.StatusForbidden || !strings.Contains(write.Body.String(), "pool_read_only") {
+		t.Fatalf("只读模式写操作应 403, got %d %s", write.Code, write.Body.String())
+	}
+	read := httptest.NewRecorder()
+	api.ServeHTTP(read, httptest.NewRequest(http.MethodGet, "/api/pool/lines", nil))
+	if read.Code != http.StatusOK {
+		t.Fatalf("只读模式读操作应 200, got %d", read.Code)
+	}
+}
+
+// R-010: 聚合口径把沙箱账与生产账分开，并给出项目/用途/画像维度。
+func TestStatsDetailedSummary(t *testing.T) {
+	m := newTestModule(t)
+	if err := m.RecordUsage(UsageRecord{
+		Ts: time.Now(), Project: "languageTV", ProviderID: "zhipu", Model: "glm-4.7-flash",
+		KeyID: "L1", PromptTokens: 100, CompletionTokens: 50, OK: true, Kind: "read", LatencyMs: 120,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.RecordUsage(UsageRecord{
+		Ts: time.Now(), Project: "sandbox", ProviderID: "zhipu", Model: "glm-sand",
+		PromptTokens: 900, CompletionTokens: 99, OK: true, Kind: "test", Sandbox: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	stats := m.StatsDetailed(7)
+	summary := stats.Summary
+	if summary.TotalTokens != 150 || summary.SandboxTokens != 999 {
+		t.Fatalf("生产/沙箱账应分开: %+v", summary)
+	}
+	if summary.SuccessRate != 1 || summary.ByProject["languageTV"] != 150 || summary.ByKind["read"] != 150 {
+		t.Fatalf("项目与用途聚合错误: %+v", summary)
+	}
+	if summary.ByProjectKind["languageTV"]["read"] != 150 || summary.ByTier[string(TierFlash)] != 150 {
+		t.Fatalf("交叉与画像聚合错误: %+v", summary)
+	}
+	if summary.Latency.P95Ms != 120 || summary.Latency.Samples != 1 {
+		t.Fatalf("延迟分位错误: %+v", summary.Latency)
+	}
+	if len(stats.Days) != 1 {
+		t.Fatalf("原有 days 结构必须保留: %+v", stats.Days)
+	}
+}
+
 func TestPackCRUDAndResnapshot(t *testing.T) {
 	m := newTestModule(t)
+	// 到期日取「当前时间 + 10 天」而非硬编码日期：写死日期一旦越过就永久失败
+	expiry := time.Now().AddDate(0, 0, 10).Format("2006-01-02")
 	pack, err := m.AddPack(PackInput{
 		Label: "新用户礼包", ProviderID: "zhipu", Model: "glm-5.3-flash",
-		InitialTokens: 5000000, ExpiresAt: "2026-12-05", Note: "测试",
+		InitialTokens: 5000000, ExpiresAt: expiry, Note: "测试",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -848,4 +1095,110 @@ func providerIDs(views []ProviderView) []string {
 		out = append(out, view.ID)
 	}
 	return out
+}
+
+// 空回收站必须序列化成 []，不能是 null。
+// 前端把 entries 直接 .map，null 会让整个「模型池」页面在渲染期崩掉
+// 并被 ErrorBoundary 接住，表现为「这个视图渲染失败了」。
+func TestListTrashEmptySerialisesAsArray(t *testing.T) {
+	m := newTestModule(t)
+
+	raw, err := json.Marshal(m.ListTrash())
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	if string(raw) != "[]" {
+		t.Fatalf("空回收站应序列化成 []，实际 %s", raw)
+	}
+
+	// 有内容时也要保持数组语义，且按删除时间倒序
+	now := time.Now()
+	m.state.Lines = []Line{{
+		ID: "L1", Label: "测试线", ProviderID: "zhipu", Model: "glm-a",
+		Enabled: true, Status: StatusReady, CreatedAt: now, UpdatedAt: now,
+	}}
+	if err := m.DeleteLine("L1"); err != nil {
+		t.Fatal(err)
+	}
+	entries := m.ListTrash()
+	if len(entries) != 1 || entries[0].ID != "L1" {
+		t.Fatalf("删除后回收站应有一条记录，实际 %+v", entries)
+	}
+}
+
+func TestDispatchImageModality(t *testing.T) {
+	m := newTestModule(t)
+	now := time.Now()
+	m.state.Lines = []Line{
+		{ID: "IMG", ProviderID: "ark", Model: "doubao-seedream-5-0-flash-260915", Modality: ModalityImage,
+			KeyCipher: Seal(m.key, "sk-img"), Priority: 10, Enabled: true, Status: StatusReady, CreatedAt: now,
+			Params: map[string]any{"protocol": "ark", "sizeMode": "tier"}},
+		{ID: "L1", ProviderID: "zhipu", Model: "glm-a", KeyCipher: Seal(m.key, "sk-1"), Priority: 20, Enabled: true, Status: StatusReady, CreatedAt: now},
+	}
+
+	lines, _, _ := m.DispatchForProject(Project{ID: "p", AllowDispatch: true}, ProfileBalanced, nil, ModalityImage)
+	if len(lines) != 1 || lines[0].KeyID != "IMG" {
+		t.Fatalf("image dispatch 只应返回图像线路: %+v", lines)
+	}
+	if lines[0].Params["protocol"] != "ark" || lines[0].Params["sizeMode"] != "tier" {
+		t.Fatalf("Params 应原样下发: %+v", lines[0].Params)
+	}
+
+	ll, _, _ := m.DispatchForProject(Project{ID: "p", AllowDispatch: true}, ProfileBalanced, nil, ModalityLLM)
+	if len(ll) != 1 || ll[0].KeyID != "L1" {
+		t.Fatalf("llm dispatch 不应混入图像线路: %+v", ll)
+	}
+}
+
+func TestImagePackExhaustedStopsLine(t *testing.T) {
+	m := newTestModule(t)
+	now := time.Now()
+	m.state.Lines = []Line{
+		{ID: "IMG", ProviderID: "ark", Model: "seedream", Modality: ModalityImage,
+			KeyCipher: Seal(m.key, "sk-img"), Priority: 10, Enabled: true, Status: StatusReady, CreatedAt: now},
+	}
+	m.state.Packs = []Pack{
+		{ID: "p1", ProviderID: "ark", Model: "seedream", Unit: "image", InitialTokens: 10,
+			SnapshotAt: now.Add(-time.Hour), ExpiresAt: now.Add(24 * time.Hour), Enabled: true},
+	}
+
+	if lines, _, _ := m.DispatchForProject(Project{ID: "p", AllowDispatch: true}, ProfileBalanced, nil, ModalityImage); len(lines) != 1 {
+		t.Fatalf("图像包有余量时应可派发: %+v", lines)
+	}
+
+	// 上报用满 10 张（unit=image 扣包）→ 线路停发
+	if err := m.usage.Append(UsageRecord{Ts: now.Add(time.Minute), OK: true, ProviderID: "ark", Model: "seedream", Unit: "image", Amount: 10}); err != nil {
+		t.Fatal(err)
+	}
+	lines, stopped, _ := m.DispatchForProject(Project{ID: "p", AllowDispatch: true}, ProfileBalanced, nil, ModalityImage)
+	if len(lines) != 0 {
+		t.Fatalf("图像包耗尽应停发: %+v", lines)
+	}
+	if len(stopped) != 1 || stopped[0] != "seedream" {
+		t.Fatalf("stoppedModels 应报告 seedream: %v", stopped)
+	}
+}
+
+func TestImagePackUniversalCoversModel(t *testing.T) {
+	m := newTestModule(t)
+	now := time.Now()
+	m.state.Lines = []Line{
+		{ID: "IMG", ProviderID: "ark", Model: "seedream-a", Modality: ModalityImage,
+			KeyCipher: Seal(m.key, "sk-a"), Priority: 10, Enabled: true, Status: StatusReady, CreatedAt: now},
+	}
+	// 治理台只登记一张 '*' 通用图像包：所有图像模型共享这份额度
+	m.state.Packs = []Pack{
+		{ID: "p1", ProviderID: "ark", Model: "*", Unit: "image", InitialTokens: 5,
+			SnapshotAt: now.Add(-time.Hour), ExpiresAt: now.Add(24 * time.Hour), Enabled: true},
+	}
+	if err := m.usage.Append(UsageRecord{Ts: now.Add(time.Minute), OK: true, ProviderID: "ark", Model: "seedream-a", Unit: "image", Amount: 5}); err != nil {
+		t.Fatal(err)
+	}
+	lines, stopped, _ := m.DispatchForProject(Project{ID: "p", AllowDispatch: true}, ProfileBalanced, nil, ModalityImage)
+	if len(lines) != 0 {
+		t.Fatalf("通用图像包耗尽也应停发: %+v", lines)
+	}
+	if len(stopped) != 1 || stopped[0] != "seedream-a" {
+		t.Fatalf("stoppedModels 应报告 seedream-a: %v", stopped)
+	}
 }

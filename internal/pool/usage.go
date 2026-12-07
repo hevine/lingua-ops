@@ -29,6 +29,12 @@ type UsageRecord struct {
 	CompletionTokens int64     `json:"completionTokens"`
 	LatencyMs        int64     `json:"latencyMs"`
 	OK               bool      `json:"ok"`
+	// LeaseID is the dispatch snapshot this call belongs to; lets callers
+	// reconcile usage/failure reports with the exact candidate list they saw.
+	LeaseID string `json:"leaseId,omitempty"`
+	// Sandbox records are kept for observability but must be excluded from
+	// production consumption charts and must never drive pack/cooldown state.
+	Sandbox bool `json:"sandbox,omitempty"`
 	// Kind is the feature that burned the tokens (read/listen/grammar/…), so
 	// the panel can answer "which feature is expensive" next to "which project".
 	Kind string `json:"kind,omitempty"`
@@ -120,7 +126,7 @@ func (ul *usageLog) add(record UsageRecord) {
 		total.OkCalls++
 	}
 	total.ByProject[record.Project] += tokens
-	total.ByModel[record.ProviderID + "/" + record.Model] += tokens
+	total.ByModel[record.ProviderID+"/"+record.Model] += tokens
 	if record.Kind != "" {
 		total.ByKind[record.Kind] += tokens
 	}
@@ -172,7 +178,38 @@ func (m *Module) RecordUsage(record UsageRecord) error {
 // StatsResponse feeds the panel; the ECharts observation page arrives in P2
 // and will consume exactly this shape.
 type StatsResponse struct {
-	Days []StatsDay `json:"days"`
+	Days    []StatsDay   `json:"days"`
+	Summary StatsSummary `json:"summary"`
+}
+
+// StatsSummary is the cross-sectional view consumed by the ECharts page.
+// Sandbox usage is counted separately and excluded from production totals.
+type StatsSummary struct {
+	TotalTokens      int64                       `json:"totalTokens"`
+	PromptTokens     int64                       `json:"promptTokens"`
+	CompletionTokens int64                       `json:"completionTokens"`
+	SandboxTokens    int64                       `json:"sandboxTokens"`
+	Calls            int64                       `json:"calls"`
+	OkCalls          int64                       `json:"okCalls"`
+	SuccessRate      float64                     `json:"successRate"`
+	ByProject        map[string]int64            `json:"byProject"`
+	ByModel          map[string]int64            `json:"byModel"`
+	ByLine           map[string]int64            `json:"byLine"`
+	ByProvider       map[string]int64            `json:"byProvider"`
+	ByModality       map[string]int64            `json:"byModality"`
+	ByTier           map[string]int64            `json:"byTier"`
+	ByModelKind      map[string]int64            `json:"byModelKind"`
+	ByKind           map[string]int64            `json:"byKind"`
+	ByProjectKind    map[string]map[string]int64 `json:"byProjectKind"`
+	Latency          StatsLatency                `json:"latency"`
+}
+
+type StatsLatency struct {
+	AvgMs   float64 `json:"avgMs"`
+	P50Ms   float64 `json:"p50Ms"`
+	P95Ms   float64 `json:"p95Ms"`
+	MaxMs   float64 `json:"maxMs"`
+	Samples int     `json:"samples"`
 }
 
 type StatsDay struct {
@@ -187,11 +224,16 @@ type StatsDay struct {
 	ByKind     map[string]int64 `json:"byKind"`
 }
 
+// Stats keeps the original day-by-day shape for existing callers.
 func (m *Module) Stats(days int) StatsResponse {
+	return m.StatsDetailed(days)
+}
+
+// StatsDetailed adds cross-sectional aggregations for the ECharts page while
+// keeping the original `days` payload byte-compatible for older clients.
+func (m *Module) StatsDetailed(days int) StatsResponse {
 	ul := m.usage
 	ul.mu.Lock()
-	defer ul.mu.Unlock()
-
 	dates := make([]string, 0, len(ul.byDay))
 	for date := range ul.byDay {
 		dates = append(dates, date)
@@ -200,22 +242,135 @@ func (m *Module) Stats(days int) StatsResponse {
 	if days > 0 && len(dates) > days {
 		dates = dates[:days]
 	}
-
 	out := StatsResponse{Days: make([]StatsDay, 0, len(dates))}
 	for _, date := range dates {
 		total := ul.byDay[date]
 		tokens := total.Prompt + total.Completion
 		out.Days = append(out.Days, StatsDay{
-			Date:       date,
-			Prompt:     total.Prompt,
-			Completion: total.Completion,
-			Total:      tokens,
-			Calls:      total.Calls,
-			OkCalls:    total.OkCalls,
-			ByProject:  total.ByProject,
-			ByModel:    total.ByModel,
-			ByKind:     total.ByKind,
+			Date: date, Prompt: total.Prompt, Completion: total.Completion,
+			Total: tokens, Calls: total.Calls, OkCalls: total.OkCalls,
+			ByProject: total.ByProject, ByModel: total.ByModel, ByKind: total.ByKind,
 		})
 	}
+
+	var cutoff time.Time
+	if days > 0 {
+		now := time.Now()
+		cutoff = time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location()).AddDate(0, 0, -days+1)
+	}
+	records := make([]UsageRecord, 0, len(ul.all))
+	for _, record := range ul.all {
+		if cutoff.IsZero() || !record.Ts.Before(cutoff) {
+			records = append(records, record)
+		}
+	}
+	ul.mu.Unlock()
+
+	// Resolve line metadata for modality / capability grouping. A deleted line
+	// may be absent here; fall back to the model name carried by the record.
+	m.mu.RLock()
+	lineByKey := make(map[string]Line, len(m.state.Lines))
+	for _, line := range m.state.Lines {
+		lineByKey[line.ID] = line
+	}
+	m.mu.RUnlock()
+
+	summary := StatsSummary{
+		ByProject: map[string]int64{}, ByModel: map[string]int64{},
+		ByLine: map[string]int64{}, ByProvider: map[string]int64{},
+		ByModality: map[string]int64{}, ByTier: map[string]int64{},
+		ByModelKind: map[string]int64{}, ByKind: map[string]int64{},
+		ByProjectKind: map[string]map[string]int64{},
+	}
+	latencies := make([]float64, 0, len(records))
+	for _, record := range records {
+		tokens := record.PromptTokens + record.CompletionTokens
+		if record.Sandbox {
+			summary.SandboxTokens += tokens
+			continue
+		}
+		summary.TotalTokens += tokens
+		summary.PromptTokens += record.PromptTokens
+		summary.CompletionTokens += record.CompletionTokens
+		summary.Calls++
+		if record.OK {
+			summary.OkCalls++
+		}
+		project := record.Project
+		if project == "" {
+			project = "(unknown)"
+		}
+		kind := record.Kind
+		if kind == "" {
+			kind = "unspecified"
+		}
+		model := record.Model
+		provider := record.ProviderID
+		if provider == "" {
+			provider = "(unknown)"
+		}
+		lineID := record.KeyID
+		if lineID == "" {
+			lineID = "(direct)"
+		}
+		summary.ByProject[project] += tokens
+		summary.ByModel[model] += tokens
+		summary.ByLine[lineID] += tokens
+		summary.ByProvider[provider] += tokens
+		summary.ByKind[kind] += tokens
+		if summary.ByProjectKind[project] == nil {
+			summary.ByProjectKind[project] = map[string]int64{}
+		}
+		summary.ByProjectKind[project][kind] += tokens
+
+		line, found := lineByKey[record.KeyID]
+		modality, evidence := ModalityLLM, ""
+		if found {
+			modality = line.Modality
+			if modality == "" {
+				modality = ModalityLLM
+			}
+			evidence = line.LastError
+		}
+		caps := CapabilitiesOf(model, evidence)
+		summary.ByModality[modality] += tokens
+		summary.ByTier[string(caps.Tier)] += tokens
+		summary.ByModelKind[string(caps.Kind)] += tokens
+		if record.LatencyMs > 0 {
+			latencies = append(latencies, float64(record.LatencyMs))
+		}
+	}
+	if summary.Calls > 0 {
+		summary.SuccessRate = float64(summary.OkCalls) / float64(summary.Calls)
+	}
+	summary.Latency = latencyStats(latencies)
+	out.Summary = summary
 	return out
+}
+
+func latencyStats(values []float64) StatsLatency {
+	if len(values) == 0 {
+		return StatsLatency{}
+	}
+	sorted := append([]float64(nil), values...)
+	sort.Float64s(sorted)
+	total := 0.0
+	for _, value := range sorted {
+		total += value
+	}
+	percentile := func(p float64) float64 {
+		index := int(float64(len(sorted)-1) * p)
+		if index < 0 {
+			index = 0
+		}
+		if index >= len(sorted) {
+			index = len(sorted) - 1
+		}
+		return sorted[index]
+	}
+	return StatsLatency{
+		AvgMs: total / float64(len(sorted)),
+		P50Ms: percentile(0.5), P95Ms: percentile(0.95),
+		MaxMs: sorted[len(sorted)-1], Samples: len(sorted),
+	}
 }

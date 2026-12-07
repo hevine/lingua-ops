@@ -25,6 +25,9 @@ type Config struct {
 	AllowSynthetic   bool
 	ShutdownGrace    time.Duration
 	ReadOnly         bool
+	// PoolReadOnly freezes all /api/pool writes without stopping dispatch/usage.
+	// APP_READ_ONLY also implies it, so one switch can freeze the whole console.
+	PoolReadOnly bool
 	// MetricsSource selects the telemetry provider: auto | cadvisor | cgroup | host.
 	MetricsSource   string
 	CadvisorURL     string
@@ -51,6 +54,7 @@ func Load() (Config, error) {
 		AllowSynthetic:   envBool("APP_ALLOW_SYNTHETIC", true),
 		ShutdownGrace:    envDuration("APP_SHUTDOWN_GRACE", 12*time.Second),
 		ReadOnly:         envBool("APP_READ_ONLY", false),
+		PoolReadOnly:     envBool("POOL_READ_ONLY", false),
 		MetricsSource:    strings.ToLower(env("APP_METRICS_SOURCE", "auto")),
 		CadvisorURL:      strings.TrimRight(env("APP_CADVISOR_URL", ""), "/"),
 		CadvisorTimeout:  envDuration("APP_CADVISOR_TIMEOUT", 2*time.Second),

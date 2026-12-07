@@ -47,30 +47,41 @@ type Provider struct {
 // Line is one callable route: a platform + a key + a model. Priority decides
 // the base order (smaller first); the scheduler may reshuffle around it.
 type Line struct {
-	ID             string     `json:"id"`
-	Label          string     `json:"label"`
-	ProviderID     string     `json:"providerId"`
-	BaseURL        string     `json:"baseUrl"`
-	Model          string     `json:"model"`
-	KeyCipher      string     `json:"keyCipher"`
-	KeyMasked      string     `json:"keyMasked"`
-	KeyFingerprint string     `json:"keyFingerprint"`
-	Modality       string     `json:"modality"` // llm | embedding | tts | asr | image | 3d | omni
-	JSONMode       bool       `json:"jsonMode"`
-	TimeoutMs      int        `json:"timeoutMs"`
-	Priority       int        `json:"priority"`
-	Enabled        bool       `json:"enabled"`
+	ID             string `json:"id"`
+	Label          string `json:"label"`
+	ProviderID     string `json:"providerId"`
+	BaseURL        string `json:"baseUrl"`
+	Model          string `json:"model"`
+	KeyCipher      string `json:"keyCipher"`
+	KeyMasked      string `json:"keyMasked"`
+	KeyFingerprint string `json:"keyFingerprint"`
+	Modality       string `json:"modality"` // llm | embedding | tts | asr | image | 3d | omni
+	// Params 携带每个模型的调用适配参数（图像生成：protocol/path/sizeMode/
+	// watermark…）。调度器不解读它，dispatch 时原样下发，调用方据此适配
+	// 不同生图模型，治理台加新模型不需要客户端改代码。
+	Params map[string]any `json:"params,omitempty"`
+	// Sandbox lines are only dispatchable to sandbox projects; production
+	// projects can never draw from them, so a test key cannot burn real grants.
+	Sandbox   bool `json:"sandbox,omitempty"`
+	JSONMode  bool `json:"jsonMode"`
+	TimeoutMs int  `json:"timeoutMs"`
+	Priority  int  `json:"priority"`
+	Enabled   bool `json:"enabled"`
 	// Runtime state, persisted so a console restart does not lose cooldowns.
-	Status        string      `json:"status"` // ready | cooling | exhausted | invalid
-	CooldownUntil *time.Time  `json:"cooldownUntil"`
-	FailCount     int         `json:"failCount"`
-	SuccessCount  int         `json:"successCount"`
-	LastError     string      `json:"lastError"`
-	LastErrorAt   *time.Time  `json:"lastErrorAt"`
-	LastUsedAt    *time.Time  `json:"lastUsedAt"`
-	LastTest      *TestResult `json:"lastTest,omitempty"`
-	CreatedAt     time.Time   `json:"createdAt"`
-	UpdatedAt     time.Time   `json:"updatedAt"`
+	Status        string     `json:"status"` // ready | cooling | exhausted | invalid
+	CooldownUntil *time.Time `json:"cooldownUntil"`
+	FailCount     int        `json:"failCount"`
+	SuccessCount  int        `json:"successCount"`
+	LastError     string     `json:"lastError"`
+	// LastRawError keeps the upstream body verbatim. The classified LastError is
+	// what the panel shows, but only the raw text tells "RPM 打满" from "TPD 用完" —
+	// without it every 429 looks the same and the cooling window can't be tuned.
+	LastRawError string      `json:"lastRawError,omitempty"`
+	LastErrorAt  *time.Time  `json:"lastErrorAt"`
+	LastUsedAt   *time.Time  `json:"lastUsedAt"`
+	LastTest     *TestResult `json:"lastTest,omitempty"`
+	CreatedAt    time.Time   `json:"createdAt"`
+	UpdatedAt    time.Time   `json:"updatedAt"`
 }
 
 // Pack is a resource grant ("money", as opposed to lines which are "roads").
@@ -102,6 +113,11 @@ type Project struct {
 	TokenCipher   string    `json:"tokenCipher"`
 	AllowDispatch bool      `json:"allowDispatch"`
 	CreatedAt     time.Time `json:"createdAt"`
+	// AllowedLineIDs is a per-project line whitelist. Empty means unrestricted
+	// (backwards compatible); a non-empty list limits dispatch to those lines.
+	AllowedLineIDs []string `json:"allowedLineIds,omitempty"`
+	// Sandbox projects only see sandbox lines and never touch production state.
+	Sandbox bool `json:"sandbox,omitempty"`
 }
 
 type stateFile struct {
@@ -212,6 +228,7 @@ type Module struct {
 	key   []byte
 
 	usage *usageLog
+	trash *trashStore
 }
 
 func New(cfg config.Config) (*Module, error) {
@@ -234,6 +251,11 @@ func New(cfg config.Config) (*Module, error) {
 		return nil, err
 	}
 	m.usage = usage
+	trash, err := newTrashStore(dir)
+	if err != nil {
+		return nil, err
+	}
+	m.trash = trash
 	return m, nil
 }
 
@@ -377,22 +399,70 @@ func (m *Module) IssueProject(id string) (Project, string, error) {
 	return created, token, nil
 }
 
-// SetProjectAllowDispatch flips the caller gate for one project. Disabling is
-// non-destructive: the token stays valid and can be re-enabled from the panel.
-func (m *Module) SetProjectAllowDispatch(id string, allow bool) error {
+// ProjectPolicy is the governance policy attached to a project. Nil fields
+// mean "leave unchanged"; AllowedLineIDs is only applied when AllowlistSet.
+type ProjectPolicy struct {
+	AllowDispatch  *bool
+	Sandbox        *bool
+	AllowedLineIDs []string
+	AllowlistSet   bool
+}
+
+// SetProjectPolicy applies caller-gate + isolation settings in one mutation.
+func (m *Module) SetProjectPolicy(id string, policy ProjectPolicy) error {
 	return m.mutateErr(func(s *stateFile) error {
 		for i := range s.Projects {
-			if s.Projects[i].ID == id {
-				s.Projects[i].AllowDispatch = allow
-				return nil
+			project := &s.Projects[i]
+			if project.ID != id {
+				continue
 			}
+			m.auditLocked("patch", KindProject, project.ID, project.ID, project)
+			if policy.AllowDispatch != nil {
+				project.AllowDispatch = *policy.AllowDispatch
+			}
+			if policy.Sandbox != nil {
+				project.Sandbox = *policy.Sandbox
+			}
+			if policy.AllowlistSet {
+				allowed := make([]string, 0, len(policy.AllowedLineIDs))
+				seen := map[string]bool{}
+				for _, lineID := range policy.AllowedLineIDs {
+					lineID = strings.TrimSpace(lineID)
+					if lineID != "" && !seen[lineID] {
+						seen[lineID] = true
+						allowed = append(allowed, lineID)
+					}
+				}
+				project.AllowedLineIDs = allowed
+			}
+			return nil
 		}
 		return apperr.NotFound("project_not_found", "项目不存在: "+id)
 	})
 }
 
+// SetProjectAllowDispatch flips the caller gate for one project. Disabling is
+// non-destructive: the token stays valid and can be re-enabled from the panel.
+func (m *Module) SetProjectAllowDispatch(id string, allow bool) error {
+	return m.SetProjectPolicy(id, ProjectPolicy{AllowDispatch: &allow})
+}
+
 func (m *Module) DeleteProject(id string) error {
-	return m.mutate(func(s *stateFile) {
+	return m.mutateErr(func(s *stateFile) error {
+		var found *Project
+		for i := range s.Projects {
+			if s.Projects[i].ID == id {
+				found = &s.Projects[i]
+				break
+			}
+		}
+		if found == nil {
+			return apperr.NotFound("project_not_found", "项目不存在: "+id)
+		}
+		if err := m.trashLocked(KindProject, found.ID, found.ID, found); err != nil {
+			return err
+		}
+		m.auditLocked("delete", KindProject, found.ID, found.ID, found)
 		out := s.Projects[:0]
 		for _, project := range s.Projects {
 			if project.ID != id {
@@ -400,6 +470,7 @@ func (m *Module) DeleteProject(id string) error {
 			}
 		}
 		s.Projects = out
+		return nil
 	})
 }
 
@@ -444,11 +515,11 @@ func (s *stateFile) providerOf(id string) *Provider {
 // AddProviderInput registers a platform. id must be a slug; protocol is
 // openai (default) or ark.
 type AddProviderInput struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
+	ID       string `json:"id"`
+	Name     string `json:"name"`
 	Protocol string `json:"protocol"`
-	BaseURL string `json:"baseUrl"`
-	Enabled *bool  `json:"enabled"`
+	BaseURL  string `json:"baseUrl"`
+	Enabled  *bool  `json:"enabled"`
 }
 
 func (m *Module) AddProvider(input AddProviderInput) (ProviderView, error) {
@@ -469,7 +540,7 @@ func (m *Module) AddProvider(input AddProviderInput) (ProviderView, error) {
 	}
 	provider := Provider{
 		ID: input.ID, Name: input.Name, Protocol: input.Protocol, BaseURL: input.BaseURL,
-		Enabled: input.Enabled == nil || *input.Enabled,
+		Enabled:   input.Enabled == nil || *input.Enabled,
 		CreatedAt: time.Now(), UpdatedAt: time.Now(),
 	}
 	err := m.mutate(func(s *stateFile) {
@@ -550,32 +621,34 @@ func (m *Module) SetProviderKey(id, plain string) error {
 }
 
 func (m *Module) DeleteProvider(id string) error {
-	var referenced bool
-	err := m.mutate(func(s *stateFile) {
+	return m.mutateErr(func(s *stateFile) error {
 		for _, line := range s.Lines {
 			if line.ProviderID == id {
-				referenced = true
-				return
+				return apperr.Conflict("provider_in_use", "该平台仍有线路或资源包，先删除它们再删平台")
 			}
 		}
 		for _, pack := range s.Packs {
 			if pack.ProviderID == id {
-				referenced = true
-				return
+				return apperr.Conflict("provider_in_use", "该平台仍有线路或资源包，先删除它们再删平台")
 			}
 		}
+		provider := s.providerOf(id)
+		if provider == nil {
+			return apperr.NotFound("provider_not_found", "平台不存在: "+id)
+		}
+		if err := m.trashLocked(KindProvider, provider.ID, provider.Name, provider); err != nil {
+			return err
+		}
+		m.auditLocked("delete", KindProvider, provider.ID, provider.Name, provider)
 		out := s.Providers[:0]
-		for _, provider := range s.Providers {
-			if provider.ID != id {
-				out = append(out, provider)
+		for _, item := range s.Providers {
+			if item.ID != id {
+				out = append(out, item)
 			}
 		}
 		s.Providers = out
+		return nil
 	})
-	if referenced {
-		return apperr.Conflict("provider_in_use", "该平台仍有线路或资源包，先删除它们再删平台")
-	}
-	return err
 }
 
 // ---- lines -----------------------------------------------------------------
@@ -583,10 +656,10 @@ func (m *Module) DeleteProvider(id string) error {
 // LineView is what the panel sees: no key material, only masks.
 type LineView struct {
 	Line
-	HasKey    bool   `json:"hasKey"`
-	KeySource string `json:"keySource"` // line | provider | none
-	PackStopped  bool `json:"packStopped"`
-	UrgentExpiry int64 `json:"urgentExpiryMs"` // unix ms of earliest urgent pack covering this model; 0 = none
+	HasKey       bool   `json:"hasKey"`
+	KeySource    string `json:"keySource"` // line | provider | none
+	PackStopped  bool   `json:"packStopped"`
+	UrgentExpiry int64  `json:"urgentExpiryMs"` // unix ms of earliest urgent pack covering this model; 0 = none
 }
 
 // keySourceLocked resolves where a line's key comes from without decrypting:
@@ -675,21 +748,27 @@ type Candidate struct {
 	KeyID      string `json:"keyId"`
 	Label      string `json:"label"`
 	ProviderID string `json:"providerId"`
-	BaseURL    string `json:"baseUrl"`
-	APIKey     string `json:"apiKey"`
-	Model      string `json:"model"`
-	Modality   string `json:"modality"`
-	Protocol   string `json:"protocol"`
-	JSONMode   bool   `json:"jsonMode"`
-	TimeoutMs  int    `json:"timeoutMs"`
-	LastError  string `json:"lastError,omitempty"`
+	// Bucket is the upstream quota this candidate draws from. Lines sharing one
+	// account (same provider + same key) share one bucket: gateways such as Qiniu
+	// meter RPM/TPM per UID, so one 429 means all of them are limited at once.
+	Bucket    string `json:"bucket,omitempty"`
+	BaseURL   string `json:"baseUrl"`
+	APIKey    string `json:"apiKey"`
+	Model     string `json:"model"`
+	Modality  string `json:"modality"`
+	// Params 与 Line.Params 同源，dispatch 时原样透传给调用方
+	Params    map[string]any `json:"params,omitempty"`
+	Protocol  string `json:"protocol"`
+	JSONMode  bool   `json:"jsonMode"`
+	TimeoutMs int    `json:"timeoutMs"`
+	LastError string `json:"lastError,omitempty"`
 }
 
 func candidateOf(line Line, apiKey, protocol string) Candidate {
 	return Candidate{
 		KeyID: line.ID, Label: line.Label, ProviderID: line.ProviderID,
 		BaseURL: line.BaseURL, APIKey: apiKey, Model: line.Model,
-		Modality: line.Modality, Protocol: protocol,
+		Modality: line.Modality, Protocol: protocol, Params: line.Params,
 		JSONMode: line.JSONMode, TimeoutMs: line.TimeoutMs, LastError: line.LastError,
 	}
 }
@@ -713,6 +792,8 @@ type AddLineInput struct {
 	Model      string `json:"model"`
 	APIKey     string `json:"apiKey"`
 	Modality   string `json:"modality"`
+	Params     map[string]any `json:"params,omitempty"`
+	Sandbox    *bool  `json:"sandbox"`
 	JSONMode   *bool  `json:"jsonMode"`
 	TimeoutMs  int    `json:"timeoutMs"`
 	Priority   int    `json:"priority"`
@@ -755,7 +836,9 @@ func (m *Module) AddLine(input AddLineInput) (LineView, error) {
 	line := Line{
 		ID: newID(), Label: input.Label, ProviderID: input.ProviderID,
 		BaseURL: input.BaseURL, Model: input.Model, Modality: input.Modality,
-		JSONMode: input.JSONMode == nil || *input.JSONMode,
+		Params:    input.Params,
+		Sandbox:   input.Sandbox != nil && *input.Sandbox,
+		JSONMode:  input.JSONMode == nil || *input.JSONMode,
 		TimeoutMs: input.TimeoutMs, Priority: input.Priority, Enabled: enabled,
 		Status: StatusReady, CreatedAt: time.Now(), UpdatedAt: time.Now(),
 	}
@@ -789,6 +872,8 @@ type PatchLineInput struct {
 	Model      string `json:"model"`
 	APIKey     string `json:"apiKey"`
 	Modality   string `json:"modality"`
+	Params     map[string]any `json:"params,omitempty"`
+	Sandbox    *bool  `json:"sandbox"`
 	JSONMode   *bool  `json:"jsonMode"`
 	TimeoutMs  *int   `json:"timeoutMs"`
 	Priority   *int   `json:"priority"`
@@ -809,6 +894,7 @@ func (m *Module) PatchLine(id string, patch PatchLineInput) error {
 			if line.ID != id {
 				continue
 			}
+			m.auditLocked("patch", KindLine, line.ID, line.Label, line)
 			if strings.TrimSpace(patch.Label) != "" {
 				line.Label = strings.TrimSpace(patch.Label)
 			}
@@ -826,6 +912,12 @@ func (m *Module) PatchLine(id string, patch PatchLineInput) error {
 					return apperr.Invalid("invalid_line", "modality 只支持 llm/embedding/tts/asr/image/3d/omni/reranker")
 				}
 				line.Modality = patch.Modality
+			}
+			if patch.Params != nil {
+				line.Params = patch.Params
+			}
+			if patch.Sandbox != nil {
+				line.Sandbox = *patch.Sandbox
 			}
 			if sealed != "" {
 				line.KeyCipher, line.KeyMasked, line.KeyFingerprint = sealed, masked, fingerprint
@@ -851,14 +943,23 @@ func (m *Module) PatchLine(id string, patch PatchLineInput) error {
 }
 
 func (m *Module) DeleteLine(id string) error {
-	return m.mutate(func(s *stateFile) {
+	return m.mutateErr(func(s *stateFile) error {
+		line := s.lineOf(id)
+		if line == nil {
+			return apperr.NotFound("line_not_found", "线路不存在: "+id)
+		}
+		if err := m.trashLocked(KindLine, line.ID, line.Label, line); err != nil {
+			return err
+		}
+		m.auditLocked("delete", KindLine, line.ID, line.Label, line)
 		out := s.Lines[:0]
-		for _, line := range s.Lines {
-			if line.ID != id {
-				out = append(out, line)
+		for _, item := range s.Lines {
+			if item.ID != id {
+				out = append(out, item)
 			}
 		}
 		s.Lines = out
+		return nil
 	})
 }
 
@@ -918,12 +1019,12 @@ func (m *Module) LineView(id string) (LineView, error) {
 // PackView adds the estimated remainder on top of the stored record.
 type PackView struct {
 	Pack
-	UsedTokens      int64  `json:"usedTokens"`
-	RemainingTokens int64  `json:"remainingTokens"`
-	DaysLeft        int    `json:"daysLeft"`
-	Expired         bool   `json:"expired"`
-	Urgent          bool   `json:"urgent"`
-	ModelStopped    bool   `json:"modelStopped"` // 该模型显式包全灭，对应线路已停
+	UsedTokens      int64 `json:"usedTokens"`
+	RemainingTokens int64 `json:"remainingTokens"`
+	DaysLeft        int   `json:"daysLeft"`
+	Expired         bool  `json:"expired"`
+	Urgent          bool  `json:"urgent"`
+	ModelStopped    bool  `json:"modelStopped"` // 该模型显式包全灭，对应线路已停
 }
 
 func (m *Module) ListPackViews() []PackView {
@@ -1118,14 +1219,23 @@ func (m *Module) PatchPack(id string, patch PackPatch) error {
 }
 
 func (m *Module) DeletePack(id string) error {
-	return m.mutate(func(s *stateFile) {
+	return m.mutateErr(func(s *stateFile) error {
+		pack := s.packOf(id)
+		if pack == nil {
+			return apperr.NotFound("pack_not_found", "资源包不存在: "+id)
+		}
+		if err := m.trashLocked(KindPack, pack.ID, pack.Label, pack); err != nil {
+			return err
+		}
+		m.auditLocked("delete", KindPack, pack.ID, pack.Label, pack)
 		out := s.Packs[:0]
-		for _, pack := range s.Packs {
-			if pack.ID != id {
-				out = append(out, pack)
+		for _, item := range s.Packs {
+			if item.ID != id {
+				out = append(out, item)
 			}
 		}
 		s.Packs = out
+		return nil
 	})
 }
 
@@ -1241,7 +1351,7 @@ func constantTimeEquals(a, b string) bool {
 }
 
 // MaskSecret / FingerprintSecret are reused by the API layer for display.
-func MaskSecret(secret string) string      { return maskSecret(secret) }
+func MaskSecret(secret string) string        { return maskSecret(secret) }
 func FingerprintSecret(secret string) string { return fingerprintSecret(secret) }
 
 var slugPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)

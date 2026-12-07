@@ -45,31 +45,37 @@ func NewAPI(mod *Module, apiToken string, logger *slog.Logger) *API {
 
 	// project endpoints
 	mux.HandleFunc("GET /api/pool/dispatch", a.dispatch)
+	mux.HandleFunc("GET /api/pool/balance", a.balance)
 	mux.HandleFunc("POST /api/pool/usage", a.usage)
 	mux.HandleFunc("POST /api/pool/failure", a.failure)
 
 	// admin endpoints (panel)
 	mux.HandleFunc("GET /api/pool/providers", a.admin(a.listProviders))
-	mux.HandleFunc("POST /api/pool/providers", a.admin(a.addProvider))
-	mux.HandleFunc("PATCH /api/pool/providers/{id}", a.admin(a.patchProvider))
-	mux.HandleFunc("PUT /api/pool/providers/{id}/key", a.admin(a.setProviderKey))
-	mux.HandleFunc("DELETE /api/pool/providers/{id}", a.admin(a.deleteProvider))
+	mux.HandleFunc("POST /api/pool/providers", a.write(a.admin(a.addProvider)))
+	mux.HandleFunc("PATCH /api/pool/providers/{id}", a.write(a.admin(a.patchProvider)))
+	mux.HandleFunc("PUT /api/pool/providers/{id}/key", a.write(a.admin(a.setProviderKey)))
+	mux.HandleFunc("DELETE /api/pool/providers/{id}", a.write(a.admin(a.deleteProvider)))
 	mux.HandleFunc("GET /api/pool/lines", a.admin(a.listLines))
-	mux.HandleFunc("POST /api/pool/lines", a.admin(a.addLine))
-	mux.HandleFunc("PATCH /api/pool/lines/{id}", a.admin(a.patchLine))
-	mux.HandleFunc("DELETE /api/pool/lines/{id}", a.admin(a.deleteLine))
-	mux.HandleFunc("POST /api/pool/lines/{id}/reset", a.admin(a.resetLine))
-	mux.HandleFunc("POST /api/pool/lines/{id}/test", a.admin(a.testLine))
-	mux.HandleFunc("POST /api/pool/lines/reorder", a.admin(a.reorderLines))
+	mux.HandleFunc("POST /api/pool/lines", a.write(a.admin(a.addLine)))
+	mux.HandleFunc("PATCH /api/pool/lines/{id}", a.write(a.admin(a.patchLine)))
+	mux.HandleFunc("DELETE /api/pool/lines/{id}", a.write(a.admin(a.deleteLine)))
+	mux.HandleFunc("POST /api/pool/lines/{id}/reset", a.write(a.admin(a.resetLine)))
+	mux.HandleFunc("POST /api/pool/lines/{id}/test", a.write(a.admin(a.testLine)))
+	mux.HandleFunc("POST /api/pool/lines/reorder", a.write(a.admin(a.reorderLines)))
 	mux.HandleFunc("GET /api/pool/packs", a.admin(a.listPacks))
-	mux.HandleFunc("POST /api/pool/packs", a.admin(a.addPack))
-	mux.HandleFunc("PATCH /api/pool/packs/{id}", a.admin(a.patchPack))
-	mux.HandleFunc("DELETE /api/pool/packs/{id}", a.admin(a.deletePack))
+	mux.HandleFunc("POST /api/pool/packs", a.write(a.admin(a.addPack)))
+	mux.HandleFunc("PATCH /api/pool/packs/{id}", a.write(a.admin(a.patchPack)))
+	mux.HandleFunc("DELETE /api/pool/packs/{id}", a.write(a.admin(a.deletePack)))
 	mux.HandleFunc("GET /api/pool/projects", a.admin(a.listProjects))
-	mux.HandleFunc("POST /api/pool/projects", a.admin(a.addProject))
-	mux.HandleFunc("PATCH /api/pool/projects/{id}", a.admin(a.patchProject))
-	mux.HandleFunc("DELETE /api/pool/projects/{id}", a.admin(a.deleteProject))
+	mux.HandleFunc("POST /api/pool/projects", a.write(a.admin(a.addProject)))
+	mux.HandleFunc("PATCH /api/pool/projects/{id}", a.write(a.admin(a.patchProject)))
+	mux.HandleFunc("DELETE /api/pool/projects/{id}", a.write(a.admin(a.deleteProject)))
 	mux.HandleFunc("GET /api/pool/stats", a.admin(a.stats))
+	// sandbox guardrails
+	mux.HandleFunc("GET /api/pool/trash", a.admin(a.listTrash))
+	mux.HandleFunc("POST /api/pool/trash/{kind}/{id}/restore", a.write(a.admin(a.restoreAsset)))
+	mux.HandleFunc("DELETE /api/pool/trash/{kind}/{id}", a.write(a.admin(a.purgeAsset)))
+	mux.HandleFunc("GET /api/pool/audit", a.admin(a.listAudit))
 
 	return a
 }
@@ -88,21 +94,21 @@ func (a *API) bearer(r *http.Request) string {
 // agree with the token to prevent one project reading another's candidates.
 // A token that resolves to a disabled project gets a distinct message so the
 // caller knows to flip the switch in the panel instead of rotating its key.
-func (a *API) requireProject(w http.ResponseWriter, r *http.Request) (string, bool) {
+func (a *API) requireProject(w http.ResponseWriter, r *http.Request) (Project, bool) {
 	project, ok := a.mod.ProjectByToken(a.bearer(r))
 	if !ok {
 		httpx.Fail(w, r, apperr.Forbidden("pool_unauthorized", "项目令牌缺失或无效"))
-		return "", false
+		return Project{}, false
 	}
 	if !project.AllowDispatch {
 		httpx.Fail(w, r, apperr.Forbidden("pool_project_disabled", "该调用方已在服务治理台被停用，暂不允许使用模型池"))
-		return "", false
+		return Project{}, false
 	}
 	if asked := r.URL.Query().Get("project"); asked != "" && asked != project.ID {
 		httpx.Fail(w, r, apperr.Forbidden("pool_project_mismatch", "令牌与 project 参数不一致"))
-		return "", false
+		return Project{}, false
 	}
-	return project.ID, true
+	return project, true
 }
 
 // admin wraps a panel handler with the console-wide token check.
@@ -116,7 +122,28 @@ func (a *API) admin(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
+// write freezes every admin mutation when POOL_READ_ONLY (or APP_READ_ONLY)
+// is set. Dispatch / usage / failure are intentionally unaffected.
+func (a *API) write(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if a.mod.readOnly() {
+			httpx.Fail(w, r, apperr.Forbidden("pool_read_only", "模型池处于只读沙箱模式，写操作已冻结"))
+			return
+		}
+		next(w, r)
+	}
+}
+
 // ---- project endpoints -------------------------------------------------------
+
+// balance：项目令牌可查的套餐余额快照（与 dispatch 同一鉴权，项目 Bearer）。
+// 供调用方（如 languageTV 设置页）同步展示治理台的资源包余量，无需发管理员令牌。
+func (a *API) balance(w http.ResponseWriter, r *http.Request) {
+	if _, ok := a.requireProject(w, r); !ok {
+		return
+	}
+	httpx.OK(w, map[string]any{"packs": a.mod.ListPackViews()})
+}
 
 func (a *API) dispatch(w http.ResponseWriter, r *http.Request) {
 	project, ok := a.requireProject(w, r)
@@ -128,6 +155,16 @@ func (a *API) dispatch(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, r, apperr.Invalid("invalid_profile", "profile 支持 balanced/interactive/long-output/deep/vision"))
 		return
 	}
+	// modality 决定从哪类线路交付：llm（默认）走 chat 线路，image 走生图线路。
+	// image 没有画像概念，profile 保留在 URL 里仅为兼容，服务端忽略。
+	modality := strings.TrimSpace(r.URL.Query().Get("modality"))
+	if modality == "" {
+		modality = ModalityLLM
+	}
+	if modality != ModalityLLM && modality != ModalityImage {
+		httpx.Fail(w, r, apperr.Invalid("invalid_modality", "modality 支持 llm/image（其它模态接入后再放行）"))
+		return
+	}
 	exclude := map[string]bool{}
 	for _, id := range strings.Split(r.URL.Query().Get("exclude"), ",") {
 		if id = strings.TrimSpace(id); id != "" {
@@ -135,18 +172,37 @@ func (a *API) dispatch(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	lines, stopped, fellBack := a.mod.Dispatch(profile, exclude)
+	lines, stopped, fellBack := a.mod.DispatchForProject(project, profile, exclude, modality)
 	lease := newLeaseID()
+	// 一条候选都没有时告诉调用方「还要等多久」：同桶熔断之后这种情况会变多
+	// （整桶冷却），让客户端等十几秒重试，比直接判节点失败合理得多。
+	var retryAfterMs int64
+	if len(lines) == 0 {
+		if readyAt, ok := a.mod.NextReadyAt(time.Now()); ok {
+			retryAfterMs = readyAt.Sub(time.Now()).Milliseconds()
+			if retryAfterMs < 1_000 {
+				retryAfterMs = 1_000
+			}
+			if retryAfterMs > 60_000 {
+				retryAfterMs = 60_000
+			}
+		}
+	}
 	if a.logger != nil {
 		a.logger.Info("pool dispatch",
-			"project", project, "profile", string(profile),
-			"lines", len(lines), "fellBack", fellBack, "lease", lease)
+			"project", project.ID, "profile", string(profile), "sandbox", project.Sandbox,
+			"lines", len(lines), "fellBack", fellBack, "lease", lease, "retryAfterMs", retryAfterMs)
 	}
+	// fellBack=true 表示画像筛选后无可用线路，交付的是「非该画像」的回落候选
+	// （当前只有 vision 会发生：没有视觉线路时回落到文本线路）。调用方据此判断
+	// 手里的线路能否承担视觉任务，不再静默拿文本模型去打。
 	httpx.OK(w, map[string]any{
 		"lines":         lines,
 		"stoppedModels": stopped,
 		"leaseId":       lease,
 		"ttlMs":         dispatchTTL.Milliseconds(),
+		"retryAfterMs":  retryAfterMs,
+		"fellBack":      fellBack,
 	})
 }
 
@@ -159,7 +215,9 @@ type usageRequest struct {
 	CompletionTokens int64  `json:"completionTokens"`
 	LatencyMs        int64  `json:"latencyMs"`
 	OK               bool   `json:"ok"`
-	Kind             string `json:"kind"`
+	// LeaseID ties this report back to the dispatch snapshot that produced the call.
+	LeaseID string `json:"leaseId,omitempty"`
+	Kind    string `json:"kind"`
 	// Unit + Amount: P5 reservation for non-token usage; recorded, not deducted.
 	Unit   string `json:"unit"`
 	Amount int64  `json:"amount"`
@@ -180,30 +238,35 @@ func (a *API) usage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	record := UsageRecord{
-		Ts: time.Now(), Project: project, ProviderID: req.ProviderID, Model: req.Model,
+		Ts: time.Now(), Project: project.ID, ProviderID: req.ProviderID, Model: req.Model,
 		KeyID: req.KeyID, PromptTokens: req.PromptTokens, CompletionTokens: req.CompletionTokens,
-		LatencyMs: req.LatencyMs, OK: req.OK, Kind: strings.TrimSpace(req.Kind),
-		Unit: strings.TrimSpace(req.Unit), Amount: req.Amount,
+		LatencyMs: req.LatencyMs, OK: req.OK, LeaseID: req.LeaseID, Kind: strings.TrimSpace(req.Kind),
+		Unit: strings.TrimSpace(req.Unit), Amount: req.Amount, Sandbox: project.Sandbox,
 	}
 	if err := a.mod.RecordUsage(record); err != nil {
 		httpx.Fail(w, r, err)
 		return
 	}
-	// 成功即清冷却并记成功（对齐 markPoolSuccess），调用方不用再发一条上报。
-	if req.OK && req.KeyID != "" {
+	// 沙箱调用只记账不碰生产线路状态：不清冷却、不加成功计数。
+	if !project.Sandbox && req.OK && req.KeyID != "" {
 		_ = a.mod.MarkSuccess(req.KeyID)
 	}
 	httpx.OK(w, map[string]any{"accepted": true})
 }
 
 type failureRequest struct {
-	Project    string `json:"project"`
-	KeyID      string `json:"keyId"`
-	Model      string `json:"model"`
-	Status     int    `json:"status"`
-	Reason     string `json:"reason"`
-	Message    string `json:"message"`
-	Kind       string `json:"kind"`
+	Project string `json:"project"`
+	KeyID   string `json:"keyId"`
+	Model   string `json:"model"`
+	Status  int    `json:"status"`
+	Reason  string `json:"reason"`
+	Message string `json:"message"`
+	Kind    string `json:"kind"`
+	// Raw 是上游原始响应（客户端无论是否自己分类都该带上），用于区分
+	// RPM / TPM / TPD 这类同码不同因的 429。
+	Raw string `json:"raw"`
+	// LeaseID ties this report back to the dispatch snapshot that produced the call.
+	LeaseID    string `json:"leaseId,omitempty"`
 	CooldownMs int64  `json:"cooldownMs"`
 }
 
@@ -224,7 +287,7 @@ func (a *API) failure(w http.ResponseWriter, r *http.Request) {
 
 	// 客户端已按 TS 规则分类时直接采用（单一事实源，避免两边判定漂移）；
 	// 否则用移植的同一套规则在服务端兜底分类。
-	info := FailureInfo{Kind: req.Kind, CooldownMs: req.CooldownMs, Message: req.Message}
+	info := FailureInfo{Kind: req.Kind, CooldownMs: req.CooldownMs, Message: req.Message, Raw: req.Raw}
 	if req.Kind == "" || req.CooldownMs <= 0 {
 		body := req.Message
 		if req.Reason != "" {
@@ -235,13 +298,24 @@ func (a *API) failure(w http.ResponseWriter, r *http.Request) {
 			info.Message = req.Message
 		}
 	}
-	if err := a.mod.MarkFailure(req.KeyID, info); err != nil {
-		httpx.Fail(w, r, err)
-		return
+	if info.Raw == "" {
+		// 客户端没单独传原文时，message 本身就是上游原文，直接留档
+		info.Raw = req.Message
+	}
+	// 沙箱项目的失败只记入 usage/审计，绝不给生产线路挂冷却。
+	if !project.Sandbox {
+		if err := a.mod.MarkFailure(req.KeyID, info); err != nil {
+			httpx.Fail(w, r, err)
+			return
+		}
 	}
 	if a.onEvent != nil {
+		prefix := "模型池线路进入冷却"
+		if project.Sandbox {
+			prefix = "沙箱线路失败（未改生产状态）"
+		}
 		a.onEvent("pool.line.failure", "warning",
-			"模型池线路进入冷却 ["+project+"] "+req.KeyID+" "+info.Message)
+			prefix+" ["+project.ID+"] "+req.KeyID+" "+info.Message)
 	}
 	httpx.OK(w, map[string]any{
 		"applied":       true,
@@ -506,25 +580,36 @@ func (a *API) addProject(w http.ResponseWriter, r *http.Request) {
 	}})
 }
 
-// patchProject flips the per-project caller gate. Body: {"allowDispatch":bool}.
+// patchProject updates the caller gate and the isolation policy.
+// Body: {"allowDispatch":bool, "sandbox":bool?, "allowedLineIds":string[]?}
 func (a *API) patchProject(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		AllowDispatch *bool `json:"allowDispatch"`
+		AllowDispatch  *bool     `json:"allowDispatch"`
+		Sandbox        *bool     `json:"sandbox"`
+		AllowedLineIDs *[]string `json:"allowedLineIds"`
 	}
 	if err := decodeBody(r, &body); err != nil {
 		httpx.Fail(w, r, err)
 		return
 	}
-	if body.AllowDispatch == nil {
-		httpx.Fail(w, r, apperr.Invalid("invalid_project", "allowDispatch 必填"))
+	if body.AllowDispatch == nil && body.Sandbox == nil && body.AllowedLineIDs == nil {
+		httpx.Fail(w, r, apperr.Invalid("invalid_project", "至少提供一项待更新字段"))
 		return
 	}
+	policy := ProjectPolicy{
+		AllowDispatch: body.AllowDispatch,
+		Sandbox:       body.Sandbox,
+	}
+	if body.AllowedLineIDs != nil {
+		policy.AllowlistSet = true
+		policy.AllowedLineIDs = *body.AllowedLineIDs
+	}
 	id := r.PathValue("id")
-	if err := a.mod.SetProjectAllowDispatch(id, *body.AllowDispatch); err != nil {
+	if err := a.mod.SetProjectPolicy(id, policy); err != nil {
 		httpx.Fail(w, r, err)
 		return
 	}
-	httpx.OK(w, map[string]any{"id": id, "allowDispatch": *body.AllowDispatch})
+	httpx.OK(w, map[string]any{"id": id, "updated": true})
 }
 
 func (a *API) deleteProject(w http.ResponseWriter, r *http.Request) {
@@ -536,7 +621,33 @@ func (a *API) deleteProject(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) stats(w http.ResponseWriter, r *http.Request) {
-	httpx.OK(w, a.mod.Stats(httpx.ParseIntParam(r, "days", 14)))
+	httpx.OK(w, a.mod.StatsDetailed(httpx.ParseIntParam(r, "days", 14)))
+}
+
+func (a *API) listTrash(w http.ResponseWriter, r *http.Request) {
+	httpx.OK(w, map[string]any{"entries": a.mod.ListTrash(), "readOnly": a.mod.readOnly()})
+}
+
+func (a *API) restoreAsset(w http.ResponseWriter, r *http.Request) {
+	if err := a.mod.RestoreAsset(r.PathValue("kind"), r.PathValue("id")); err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	httpx.OK(w, map[string]any{"restored": true})
+}
+
+func (a *API) purgeAsset(w http.ResponseWriter, r *http.Request) {
+	if err := a.mod.PurgeAsset(r.PathValue("kind"), r.PathValue("id")); err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	httpx.OK(w, map[string]any{"purged": true})
+}
+
+func (a *API) listAudit(w http.ResponseWriter, r *http.Request) {
+	httpx.OK(w, map[string]any{
+		"records": a.mod.ListAudit(httpx.ParseIntParam(r, "limit", 100)),
+	})
 }
 
 // ---- helpers ---------------------------------------------------------------
