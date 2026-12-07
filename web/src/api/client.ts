@@ -1,6 +1,7 @@
 import type {
   Alert, BatchResult, DispatchResponse, EventItem, Graph, LogsResponse, Meta, Overview, PoolLine,
-  PoolPack, PoolProject, PoolProvider, PoolStats, PoolTestResult, Release, Sample, ServiceDetail, ServiceView,
+  PoolPack, PoolProject, PoolProvider, PoolStats, PoolAuditRecord, PoolTestResult, PoolTrashEntry,
+  Release, Sample, ServiceDetail, ServiceView,
 } from './types'
 
 const BASE = (import.meta.env.VITE_API_BASE as string | undefined) ?? ''
@@ -131,12 +132,19 @@ export const api = {
   poolProjects: () => request<{ projects: PoolProject[] }>('/api/pool/projects'),
   poolAddProject: (id: string) =>
     request<{ id: string; token: string }>('/api/pool/projects', { method: 'POST', body: JSON.stringify({ id }) }),
-  poolPatchProject: (id: string, allowDispatch: boolean) =>
-    request<{ id: string; allowDispatch: boolean }>(`/api/pool/projects/${id}`, {
-      method: 'PATCH', body: JSON.stringify({ allowDispatch }),
+  poolPatchProject: (id: string, body: Record<string, unknown>) =>
+    request<{ id: string; updated: boolean }>(`/api/pool/projects/${id}`, {
+      method: 'PATCH', body: JSON.stringify(body),
     }),
   poolDeleteProject: (id: string) => request<{ deleted: boolean }>(`/api/pool/projects/${id}`, { method: 'DELETE' }),
   poolStats: (days = 14) => request<PoolStats>(`/api/pool/stats?days=${days}`),
+  // entries 可能是 null：Go 的 nil slice 会序列化成 null，调用方必须自己收敛成 []
+  poolTrash: () => request<{ entries: PoolTrashEntry[] | null; readOnly: boolean }>('/api/pool/trash'),
+  poolRestore: (kind: string, id: string) =>
+    request<{ restored: boolean }>(`/api/pool/trash/${kind}/${id}/restore`, { method: 'POST' }),
+  poolPurge: (kind: string, id: string) =>
+    request<{ purged: boolean }>(`/api/pool/trash/${kind}/${id}`, { method: 'DELETE' }),
+  poolAudit: (limit = 100) => request<{ records: PoolAuditRecord[] }>(`/api/pool/audit?limit=${limit}`),
   poolDispatchProbe: (projectToken: string, project: string, profile = 'balanced') => {
     const qs = new URLSearchParams({ project, profile })
     return request<DispatchResponse>(`/api/pool/dispatch?${qs.toString()}`, {

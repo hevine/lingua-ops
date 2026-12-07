@@ -18,11 +18,20 @@ import Events from './pages/Events'
 import Settings from './pages/Settings'
 import Pool from './pages/Pool'
 
+// 消耗分析页带着 ECharts，单独切包，首屏不背这部分体积
+const PoolUsage = React.lazy(() => import('./pages/PoolUsage'))
+
 const NAV = [
   { to: '/', label: '总览', icon: 'overview', end: true },
   { to: '/services', label: '服务清单', icon: 'server' },
   { to: '/topology', label: '依赖拓扑', icon: 'topology' },
-  { to: '/pool', label: '模型池', icon: 'pool' },
+  {
+    to: '/pool', label: '模型池', icon: 'pool',
+    children: [
+      { to: '/pool', label: '线路与资源包', end: true },
+      { to: '/pool/usage', label: '消耗分析' },
+    ],
+  },
   { to: '/logs', label: '日志中心', icon: 'logs' },
   { to: '/releases', label: '发布流水', icon: 'releases' },
   { to: '/events', label: '事件与告警', icon: 'events' },
@@ -34,6 +43,7 @@ const TITLES: Record<string, { title: string; sub: string }> = {
   '/services': { title: '服务清单', sub: '后台业务、模型推理与语音识别服务统一纳管' },
   '/topology': { title: '依赖拓扑', sub: '调用关系、故障影响面与启动顺序推导' },
   '/pool': { title: '模型池', sub: '线路与资源包的唯一维护入口，各项目共用同一个池' },
+  '/pool/usage': { title: '模型池 · 消耗分析', sub: '谁在消耗、用在哪里、烧的是哪类模型' },
   '/logs': { title: '日志中心', sub: '按服务与日期检索，支持级别与关键字过滤' },
   '/releases': { title: '发布流水', sub: '从构建到健康校验的完整交付轨迹' },
   '/events': { title: '事件与告警', sub: '审计事件、异常规则与恢复记录' },
@@ -88,17 +98,32 @@ export default function App() {
 
           <nav className="nav">
             {NAV.map((item) => (
-              <NavLink
-                key={item.to}
-                to={item.to}
-                end={item.end}
-                className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
-              >
-                <Icon name={item.icon} />
-                <span>{item.label}</span>
-                {item.to === '/services' && services.length > 0 && <span className="nav-count">{services.length}</span>}
-                {item.to === '/events' && alertCount > 0 && <span className="nav-count" style={{ color: 'var(--crit)' }}>{alertCount}</span>}
-              </NavLink>
+              <div className="nav-group" key={item.to}>
+                <NavLink
+                  to={item.to}
+                  end={item.end}
+                  className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
+                >
+                  <Icon name={item.icon} />
+                  <span>{item.label}</span>
+                  {item.to === '/services' && services.length > 0 && <span className="nav-count">{services.length}</span>}
+                  {item.to === '/events' && alertCount > 0 && <span className="nav-count" style={{ color: 'var(--crit)' }}>{alertCount}</span>}
+                </NavLink>
+                {item.children && (
+                  <div className="nav-sub">
+                    {item.children.map((child) => (
+                      <NavLink
+                        key={child.to}
+                        to={child.to}
+                        end={child.end}
+                        className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}
+                      >
+                        <span>{child.label}</span>
+                      </NavLink>
+                    ))}
+                  </div>
+                )}
+              </div>
             ))}
           </nav>
 
@@ -158,6 +183,11 @@ export default function App() {
             <Route path="/services" element={<Services />} />
             <Route path="/topology" element={<TopologyPage />} />
             <Route path="/pool" element={<Pool />} />
+            <Route path="/pool/usage" element={
+              <React.Suspense fallback={<div className="page-stack"><div className="glass-panel" style={{ padding: 24, color: 'var(--ink-3)' }}>正在加载消耗分析…</div></div>}>
+                <PoolUsage />
+              </React.Suspense>
+            } />
             <Route path="/logs" element={<Logs />} />
             <Route path="/releases" element={<Releases />} />
             <Route path="/events" element={<Events />} />

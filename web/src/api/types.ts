@@ -295,6 +295,8 @@ export interface PoolLine {
   keySource: 'line' | 'provider' | 'none' | string
   packStopped: boolean
   urgentExpiryMs: number
+  /** 沙箱线路只对沙箱项目可见，生产项目永不调度到它 */
+  sandbox?: boolean
 }
 
 export interface PoolPack {
@@ -324,6 +326,10 @@ export interface PoolProject {
   /** 治理台开关：关闭后该调用方的令牌仍有效，但 dispatch/usage/failure 一律 403 */
   allowDispatch: boolean
   createdAt: string
+  /** 沙箱项目只拿沙箱线路，失败不挂生产冷却 */
+  sandbox?: boolean
+  /** 线路白名单；空数组表示不限制 */
+  allowedLineIds?: string[]
 }
 
 export interface DispatchCandidate {
@@ -355,6 +361,44 @@ export interface PoolStats {
     byModel: Record<string, number>
     byKind: Record<string, number>
   }>
+  summary: PoolStatsSummary
+}
+
+export interface PoolStatsSummary {
+  totalTokens: number
+  promptTokens: number
+  completionTokens: number
+  sandboxTokens: number
+  calls: number
+  okCalls: number
+  successRate: number
+  byProject: Record<string, number>
+  byModel: Record<string, number>
+  byLine: Record<string, number>
+  byProvider: Record<string, number>
+  byModality: Record<string, number>
+  byTier: Record<string, number>
+  byModelKind: Record<string, number>
+  byKind: Record<string, number>
+  byProjectKind: Record<string, Record<string, number>>
+  latency: { avgMs: number; p50Ms: number; p95Ms: number; maxMs: number; samples: number }
+}
+
+export interface PoolTrashEntry {
+  kind: string
+  id: string
+  label: string
+  data: unknown
+  deletedAt: string
+}
+
+export interface PoolAuditRecord {
+  at: string
+  action: string
+  kind: string
+  id: string
+  label: string
+  snapshot?: unknown
 }
 
 export interface BatchOpResult {

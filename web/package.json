@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@waiyubaodian/ui-kit": "file:../../ui-kit-sdk",
+    "echarts": "^6.1.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "react-router-dom": "^7.1.0"
