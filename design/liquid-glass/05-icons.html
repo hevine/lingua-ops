@@ -1,0 +1,492 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-canvas-width="1440" data-canvas-height="960" style="width:1440px;height:960px;">
+<head><meta charset="UTF-8"><title>手绘图标库 · LinguaOps</title><style>
+:root{
+  --blue:#0A84FF; --cyan:#64D2FF; --green:#30D158; --orange:#FF9F0A; --red:#FF453A;
+  --purple:#BF5AF2; --pink:#FF375F; --indigo:#5E5CE6;
+  --ink:#F7F9FF; --ink2:rgba(240,245,255,.75); --ink3:rgba(226,235,255,.52); --ink4:rgba(218,230,255,.34);
+  --mono:"SF Mono","JetBrains Mono",ui-monospace,Menlo,monospace;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{background:#05070f}
+body{width:1440px;height:960px;overflow:hidden;color:var(--ink);
+  font-family:-apple-system,"SF Pro Display","SF Pro Text","PingFang SC","Helvetica Neue",Arial,sans-serif;
+  -webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;letter-spacing:.005em}
+svg{display:block}
+.ic{flex:none;opacity:.92}
+
+/* ---------- backdrop ---------- */
+main[data-canvas-root]{position:relative;overflow:hidden}
+.canvas{position:absolute;left:0;top:0;width:1440px;height:960px;overflow:hidden;
+  background:
+   radial-gradient(760px 520px at 6% 2%, rgba(10,132,255,.42), transparent 64%),
+   radial-gradient(680px 520px at 96% 6%, rgba(191,90,242,.34), transparent 65%),
+   radial-gradient(900px 640px at 72% 100%, rgba(100,210,255,.22), transparent 64%),
+   radial-gradient(620px 460px at 22% 92%, rgba(255,55,95,.16), transparent 66%),
+   linear-gradient(158deg,#06091a 0%,#0a0e22 42%,#070a17 100%);}
+.blob{position:absolute;border-radius:50%;filter:blur(96px);opacity:.55}
+.b1{width:520px;height:520px;left:-90px;top:-120px;background:rgba(10,132,255,.55)}
+.b2{width:460px;height:460px;right:-60px;top:-140px;background:rgba(191,90,242,.5)}
+.b3{width:620px;height:420px;right:40px;bottom:-190px;background:rgba(100,210,255,.34)}
+.b4{width:420px;height:380px;left:180px;bottom:-160px;background:rgba(255,55,95,.22)}
+.streak{position:absolute;height:1px;width:1200px;left:-40px;top:150px;transform:rotate(-14deg);
+  background:linear-gradient(90deg,transparent,rgba(255,255,255,.5),rgba(160,210,255,.12),transparent);
+  filter:blur(.4px);opacity:.5}
+.streak.s2{top:640px;left:120px;width:1000px;transform:rotate(-9deg);opacity:.28}
+.streak.s3{top:840px;left:-120px;width:900px;transform:rotate(-18deg);opacity:.2}
+
+/* ---------- window ---------- */
+.app{position:absolute;left:20px;top:20px;width:1400px;height:900px;border-radius:30px;overflow:hidden;
+  background:linear-gradient(180deg,rgba(16,21,42,.60),rgba(7,10,22,.74));
+  box-shadow:0 90px 150px -60px rgba(0,0,0,.95), 0 0 0 1px rgba(255,255,255,.10),
+             inset 0 1px 0 rgba(255,255,255,.20), inset 0 -1px 0 rgba(255,255,255,.06);
+  -webkit-backdrop-filter:blur(30px) saturate(155%);backdrop-filter:blur(30px) saturate(155%)}
+.app::before{content:"";position:absolute;inset:0;border-radius:30px;pointer-events:none;
+  background:linear-gradient(112deg,rgba(255,255,255,.10),rgba(255,255,255,0) 26%,rgba(255,255,255,0) 72%,rgba(168,206,255,.08) 100%)}
+.app::after{content:"";position:absolute;left:0;right:0;top:0;height:1px;pointer-events:none;
+  background:linear-gradient(90deg,transparent,rgba(255,255,255,.55) 22%,rgba(190,225,255,.85) 50%,rgba(255,255,255,.45) 78%,transparent)}
+
+/* ---------- rail ---------- */
+.rail{position:absolute;left:0;top:0;width:252px;height:900px;z-index:2;padding:22px 14px 18px;
+  display:flex;flex-direction:column;border-right:1px solid rgba(255,255,255,.07);
+  background:linear-gradient(180deg,rgba(255,255,255,.062),rgba(255,255,255,.012) 58%,rgba(255,255,255,.035))}
+.brand{display:flex;align-items:center;gap:11px;padding:0 6px 20px}
+.brand-mark{width:36px;height:36px;border-radius:12px;display:grid;place-items:center;font-size:16px;font-weight:700;
+  color:#fff;background:linear-gradient(155deg,#5AAFFF,#0A6BF0 55%,#5E5CE6);
+  box-shadow:0 14px 26px -12px rgba(10,132,255,.9),inset 0 1px 0 rgba(255,255,255,.55)}
+.brand-name{font-size:14.5px;font-weight:650;letter-spacing:.01em}
+.brand-sub{font-size:10px;color:var(--ink4);margin-top:2px;letter-spacing:.02em}
+.nav{display:flex;flex-direction:column;gap:2px}
+.nav-item{position:relative;display:flex;align-items:center;gap:10px;height:38px;padding:0 11px;border-radius:13px;
+  font-size:13px;color:var(--ink3);font-weight:500}
+.nav-item .ic{opacity:.78}
+.nav-item.active{color:#fff;font-weight:600;
+  background:linear-gradient(180deg,rgba(255,255,255,.19),rgba(255,255,255,.07));
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.42),inset 0 0 0 1px rgba(255,255,255,.10),0 14px 26px -20px rgba(10,132,255,.9)}
+.nav-item.active .ic{opacity:1;color:#CFE6FF;filter:drop-shadow(0 0 6px rgba(90,175,255,.7))}
+.nav-item.active::before{content:"";position:absolute;left:-14px;top:11px;width:3px;height:16px;border-radius:2px;
+  background:linear-gradient(180deg,#A8D8FF,#0A84FF);box-shadow:0 0 12px rgba(10,132,255,.9)}
+.nav-badge{margin-left:auto;font-size:10px;font-weight:600;color:var(--ink2);background:rgba(255,255,255,.10);
+  padding:1px 6px;border-radius:999px;box-shadow:inset 0 0 0 1px rgba(255,255,255,.07)}
+.nav-badge.hot{color:#FFB4AE;background:rgba(255,69,58,.16);box-shadow:inset 0 0 0 1px rgba(255,69,58,.26)}
+.nav-sub{margin-left:34px;display:flex;flex-direction:column;gap:1px;padding:2px 0 4px}
+.nav-sub span{font-size:11.5px;color:var(--ink4);line-height:2.1}
+.rail-foot{margin-top:auto;display:flex;flex-direction:column;gap:8px;padding:14px 8px 0;border-top:1px solid rgba(255,255,255,.07)}
+.rail-status{display:flex;align-items:center;gap:7px;font-size:10.5px;color:var(--ink3)}
+.dot{width:6px;height:6px;border-radius:50%;background:var(--green);box-shadow:0 0 10px rgba(48,209,88,.9)}
+.rail-host{font-family:var(--mono);font-size:10px;color:var(--ink4);padding-left:13px}
+
+/* ---------- main ---------- */
+.main{position:absolute;left:252px;top:0;width:1148px;height:900px;z-index:2;display:flex;flex-direction:column}
+.main::before{content:"";position:absolute;inset:0;pointer-events:none;
+  background:
+   radial-gradient(560px 360px at 16% 4%, rgba(10,132,255,.30), transparent 70%),
+   radial-gradient(480px 340px at 88% 0%, rgba(191,90,242,.22), transparent 72%),
+   radial-gradient(460px 320px at 62% 100%, rgba(100,210,255,.14), transparent 74%)}
+.main>*{position:relative;z-index:1}
+.topbar{height:88px;flex:none;display:flex;align-items:center;padding:0 28px;gap:18px}
+.titles h1{font-size:25px;font-weight:640;letter-spacing:-.3px;line-height:1.2}
+.titles p{font-size:12px;color:var(--ink4);margin-top:5px;letter-spacing:.01em}
+.top-actions{margin-left:auto;display:flex;align-items:center;gap:10px}
+.search{display:flex;align-items:center;gap:8px;height:34px;width:222px;padding:0 12px;border-radius:999px;
+  color:var(--ink4);font-size:11.5px;background:rgba(255,255,255,.055);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.16),inset 0 0 0 1px rgba(255,255,255,.07)}
+.search .kbd{margin-left:auto;font-family:var(--mono);font-size:9.5px;padding:2px 5px;border-radius:5px;
+  background:rgba(255,255,255,.08);color:var(--ink4)}
+.live{display:flex;align-items:center;gap:7px;height:34px;padding:0 12px;border-radius:999px;font-size:11.5px;
+  font-weight:600;color:#A9ECBE;background:rgba(48,209,88,.10);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.18),inset 0 0 0 1px rgba(48,209,88,.22)}
+.live-dot{width:6px;height:6px;border-radius:50%;background:#30D158;box-shadow:0 0 10px rgba(48,209,88,.95)}
+.avatar{width:34px;height:34px;border-radius:12px;display:grid;place-items:center;font-size:12px;font-weight:700;color:#fff;
+  background:linear-gradient(150deg,#0A84FF,#5E5CE6);box-shadow:0 12px 24px -12px rgba(10,132,255,.95),inset 0 1px 0 rgba(255,255,255,.45)}
+.content{flex:1;padding:6px 28px 28px;display:flex;gap:20px;min-height:0}
+.col-main{width:728px;display:flex;flex-direction:column;gap:12px;min-width:0}
+.col-main>*{flex:none}
+.col-side{width:344px;display:flex;flex-direction:column;gap:12px}
+.col-side>*{flex:none}
+
+/* ---------- glass card ---------- */
+.card{position:relative;border-radius:24px;padding:16px 18px;
+  background:linear-gradient(180deg,rgba(255,255,255,.088),rgba(255,255,255,.032));
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.20),inset 0 -1px 0 rgba(120,200,255,.10),0 26px 54px -38px rgba(0,0,0,.95)}
+.card::before{content:"";position:absolute;inset:0;border-radius:inherit;padding:1px;pointer-events:none;
+  background:linear-gradient(140deg,rgba(255,255,255,.55),rgba(255,255,255,.05) 26%,rgba(255,255,255,0) 52%,rgba(120,200,255,.22) 100%);
+  -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);
+  -webkit-mask-composite:xor;mask-composite:exclude}
+.card.soft{background:linear-gradient(180deg,rgba(255,255,255,.055),rgba(255,255,255,.018));border-radius:20px}
+.card.hero{background:
+  radial-gradient(380px 220px at 10% -10%, rgba(10,132,255,.34), transparent 72%),
+  linear-gradient(160deg,rgba(10,132,255,.10),rgba(94,92,230,.05) 46%,rgba(255,255,255,.035));
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.24),0 30px 64px -42px rgba(10,132,255,.85)}
+.card.tint-blue{background:linear-gradient(180deg,rgba(10,132,255,.16),rgba(10,132,255,.045))}
+.card.tint-red{background:linear-gradient(180deg,rgba(255,69,58,.13),rgba(255,69,58,.035))}
+.card.tint-green{background:linear-gradient(180deg,rgba(48,209,88,.12),rgba(48,209,88,.03))}
+
+/* helpers */
+.row{display:flex;align-items:center}
+.col{display:flex;flex-direction:column}
+.spacer{flex:1}
+.g4{gap:4px}.g6{gap:6px}.g8{gap:8px}.g10{gap:10px}.g12{gap:12px}.g14{gap:14px}.g16{gap:16px}
+.mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
+.t10{font-size:10.5px}.t105{font-size:11px}.t11{font-size:11.5px}.t115{font-size:12px}.t12{font-size:12.5px}
+.t125{font-size:13px}.t13{font-size:13.5px}.t14{font-size:14.5px}.t15{font-size:15.5px}
+.nm{font-size:14px;font-weight:650;white-space:nowrap;letter-spacing:.005em}
+.muted{color:rgba(230,238,255,.62)}.faint{color:rgba(220,232,255,.40)}
+.w500{font-weight:500}.w600{font-weight:600}.w650{font-weight:650}
+
+/* chips & pills */
+.chip{display:inline-flex;align-items:center;gap:5px;height:21px;padding:0 8px;border-radius:7px;white-space:nowrap;flex:none;
+  font-size:10.5px;font-weight:600;letter-spacing:.02em;color:var(--ink3);
+  box-shadow:inset 0 0 0 1px rgba(255,255,255,.12);background:rgba(255,255,255,.04)}
+.chip.blue{color:#9FD2FF;background:rgba(10,132,255,.14);box-shadow:inset 0 0 0 1px rgba(10,132,255,.26)}
+.chip.green{color:#96EFB4;background:rgba(48,209,88,.13);box-shadow:inset 0 0 0 1px rgba(48,209,88,.24)}
+.chip.orange{color:#FFC97A;background:rgba(255,159,10,.13);box-shadow:inset 0 0 0 1px rgba(255,159,10,.26)}
+.pill{display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 10px;border-radius:999px;white-space:nowrap;
+  font-size:11.5px;font-weight:600;letter-spacing:.01em;flex:none}
+.pill .pd{width:5px;height:5px;border-radius:50%;background:currentColor;box-shadow:0 0 8px currentColor}
+.pill.ok{color:#7BF0A3;background:rgba(48,209,88,.14);box-shadow:inset 0 0 0 1px rgba(48,209,88,.30)}
+.pill.run{color:#9FD2FF;background:rgba(10,132,255,.16);box-shadow:inset 0 0 0 1px rgba(10,132,255,.34),0 0 20px -8px rgba(10,132,255,.9)}
+.pill.warn{color:#FFC46B;background:rgba(255,159,10,.14);box-shadow:inset 0 0 0 1px rgba(255,159,10,.30)}
+.pill.crit{color:#FF9A93;background:rgba(255,69,58,.15);box-shadow:inset 0 0 0 1px rgba(255,69,58,.32)}
+.pill.idle{color:var(--ink3);background:rgba(255,255,255,.07);box-shadow:inset 0 0 0 1px rgba(255,255,255,.12)}
+
+/* buttons */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;height:34px;padding:0 15px;border:0;
+  border-radius:999px;font-size:12.5px;font-weight:600;color:var(--ink);white-space:nowrap;
+  background:linear-gradient(180deg,rgba(255,255,255,.17),rgba(255,255,255,.06));
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.36),inset 0 0 0 1px rgba(255,255,255,.10),0 12px 26px -18px rgba(0,0,0,.9)}
+.btn.primary{color:#fff;background:linear-gradient(180deg,#5CB4FF,#0A6EF5 62%,#0A5FE0);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.5),inset 0 0 0 1px rgba(140,200,255,.4),0 18px 38px -14px rgba(10,132,255,.85)}
+.btn.ghost{background:transparent;box-shadow:none;color:var(--ink3);font-weight:500}
+.btn.sm{height:28px;padding:0 11px;font-size:11.5px}
+.btn.icon{width:34px;padding:0;border-radius:12px}
+.btn.icon.sm{width:28px;height:28px;border-radius:10px}
+.btn.danger{color:#FF9A93;background:rgba(255,69,58,.10);box-shadow:inset 0 0 0 1px rgba(255,69,58,.22)}
+.ifield{display:flex;align-items:center;gap:8px;height:34px;padding:0 12px;border-radius:12px;font-size:12px;
+  color:var(--ink);background:rgba(255,255,255,.05);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.14),inset 0 0 0 1px rgba(255,255,255,.09)}
+.ifield .ph{color:var(--ink4)}
+.switch{width:32px;height:19px;border-radius:999px;background:rgba(255,255,255,.16);position:relative;
+  box-shadow:inset 0 0 0 1px rgba(255,255,255,.14)}
+.switch i{position:absolute;left:2px;top:2px;width:15px;height:15px;border-radius:50%;background:#fff;
+  box-shadow:0 2px 5px rgba(0,0,0,.4)}
+.switch.on{background:linear-gradient(180deg,#4FA8FF,#0A6BF0);box-shadow:inset 0 0 0 1px rgba(140,200,255,.4),0 0 16px -3px rgba(10,132,255,.8)}
+.switch.on i{left:15px}
+
+/* stats */
+.statbar{display:flex;align-items:center;gap:0;padding:14px 18px}
+.stat{padding-left:18px;border-left:1px solid rgba(255,255,255,.08)}
+.stat:first-child{padding-left:0;border-left:0}
+.stat .lbl{font-size:10px;color:var(--ink4);letter-spacing:.03em}
+.stat .num{font-size:20px;font-weight:650;letter-spacing:-.3px;line-height:1.25;font-variant-numeric:tabular-nums}
+.seg{display:flex;align-items:center;gap:2px;padding:3px;border-radius:999px;background:rgba(0,0,0,.22);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.06),inset 0 0 0 1px rgba(255,255,255,.06)}
+.seg .s{height:26px;padding:0 11px;border-radius:999px;font-size:11px;color:var(--ink3);display:flex;align-items:center;gap:5px}
+.seg .s.on{color:#fff;background:linear-gradient(180deg,rgba(255,255,255,.19),rgba(255,255,255,.07));
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.32),0 8px 18px -12px rgba(0,0,0,.9)}
+.seg .n{font-family:var(--mono);font-size:10px;opacity:.7}
+
+/* release rows */
+.rl{position:relative;border-radius:20px;padding:13px 15px;
+  background:linear-gradient(180deg,rgba(255,255,255,.075),rgba(255,255,255,.026));
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.17),inset 0 -1px 0 rgba(120,200,255,.09),0 20px 40px -34px rgba(0,0,0,.95)}
+.rl::before{content:"";position:absolute;inset:0;border-radius:inherit;padding:1px;pointer-events:none;
+  background:linear-gradient(135deg,rgba(255,255,255,.42),rgba(255,255,255,.03) 30%,rgba(255,255,255,0) 60%,rgba(120,200,255,.16));
+  -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);
+  -webkit-mask-composite:xor;mask-composite:exclude}
+.rl.running{background:linear-gradient(180deg,rgba(10,132,255,.20),rgba(10,132,255,.05));
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.24),0 24px 50px -30px rgba(10,132,255,.55)}
+.rl.open{background:linear-gradient(180deg,rgba(255,255,255,.10),rgba(255,255,255,.035))}
+.tile{width:40px;height:40px;border-radius:13px;display:grid;place-items:center;flex:none;
+  background:linear-gradient(180deg,rgba(255,255,255,.14),rgba(255,255,255,.05));
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.3),inset 0 0 0 1px rgba(255,255,255,.08)}
+.tile.ok{color:#7BF0A3;background:linear-gradient(180deg,rgba(48,209,88,.26),rgba(48,209,88,.08))}
+.tile.run{color:#B7DCFF;background:linear-gradient(180deg,rgba(10,132,255,.34),rgba(10,132,255,.10));box-shadow:inset 0 1px 0 rgba(255,255,255,.34),0 10px 24px -12px rgba(10,132,255,.85)}
+.tile.warn{color:#FFCD86;background:linear-gradient(180deg,rgba(255,159,10,.26),rgba(255,159,10,.07))}
+.tile.crit{color:#FFA39C;background:linear-gradient(180deg,rgba(255,69,58,.26),rgba(255,69,58,.07))}
+.ver{font-family:var(--mono);font-size:12px;white-space:nowrap;color:#BFE0FF;padding:1px 6px;border-radius:6px;
+  background:rgba(10,132,255,.14);box-shadow:inset 0 0 0 1px rgba(10,132,255,.22)}
+.pipe{display:flex;align-items:flex-end;gap:7px;flex:1}
+.pipe .seg-b{flex:1;height:6px;border-radius:3px;background:rgba(255,255,255,.12)}
+.pipe .seg-b.ok{background:linear-gradient(90deg,rgba(48,209,88,.65),rgba(48,209,88,.95));box-shadow:0 0 10px rgba(48,209,88,.45)}
+.pipe .seg-b.run{background:linear-gradient(90deg,#0A84FF,#64D2FF);box-shadow:0 0 12px rgba(10,132,255,.8)}
+.pipe .seg-b.bad{background:linear-gradient(90deg,rgba(255,69,58,.7),rgba(255,69,58,1));box-shadow:0 0 10px rgba(255,69,58,.5)}
+.pipe .seg-b.off{background:rgba(255,255,255,.09)}
+.plabels{display:flex;gap:7px;flex:1}
+.plabels span{flex:1;font-size:9px;color:var(--ink4);letter-spacing:.02em}
+
+/* expanded */
+.steps{display:grid;gap:7px;padding:9px;border-radius:16px;background:rgba(0,0,0,.22);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.05),inset 0 0 0 1px rgba(255,255,255,.05)}
+.steps.c5{grid-template-columns:repeat(5,1fr)}
+.steps.c4{grid-template-columns:repeat(4,1fr)}
+.step{padding:8px 9px;border-radius:12px;background:rgba(255,255,255,.045);box-shadow:inset 0 0 0 1px rgba(255,255,255,.05);min-width:0}
+.step .sl{display:flex;align-items:center;gap:5px;font-size:11px;font-weight:600;color:var(--ink2);white-space:nowrap}
+.step .sl .st{margin-left:auto;font-family:var(--mono);font-size:9.5px;font-weight:400;color:rgba(218,230,255,.45)}
+.step .sd{font-size:10px;color:rgba(226,235,255,.46);line-height:1.42;margin-top:4px;height:28px;overflow:hidden}
+
+.sdot{width:5px;height:5px;border-radius:50%;flex:none;background:#30D158;box-shadow:0 0 7px rgba(48,209,88,.8)}
+.sdot.run{background:#64D2FF;box-shadow:0 0 8px rgba(100,210,255,.9)}
+.sdot.bad{background:#FF453A;box-shadow:0 0 8px rgba(255,69,58,.9)}
+.sdot.off{background:rgba(255,255,255,.25);box-shadow:none}
+.note{font-size:10.5px;color:var(--ink3);line-height:1.5;padding-left:10px;border-left:2px solid rgba(10,132,255,.45)}
+
+/* side rail */
+.rt{font-size:10px;letter-spacing:.09em;color:var(--ink4);font-weight:600}
+.rh{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}
+.rh h3{font-size:12.5px;font-weight:650;letter-spacing:.01em}
+.spark{display:flex;align-items:flex-end;gap:6px;height:52px}
+.spark i{position:relative}
+.sparkx{display:flex;gap:6px;margin-top:9px}
+.sparkx span{flex:1;text-align:center;font-size:9px;color:rgba(220,232,255,.34)}
+.spark i{flex:1;border-radius:3px 3px 2px 2px;background:linear-gradient(180deg,rgba(100,210,255,.95),rgba(10,132,255,.35))}
+.spark i.now{background:linear-gradient(180deg,#fff,rgba(160,220,255,.6));box-shadow:0 0 14px rgba(140,210,255,.8)}
+.envrow{display:flex;align-items:center;gap:8px;padding:7px 0;border-top:1px solid rgba(255,255,255,.06)}
+.envrow:first-of-type{border-top:0}
+.rule{display:flex;gap:9px;padding:8px 0;border-top:1px solid rgba(255,255,255,.06)}
+.rule:first-of-type{border-top:0}
+.rule .idx{font-family:var(--mono);font-size:10px;color:#7FB8FF;font-weight:700;padding-top:1px}
+.rule b{font-size:11px;font-weight:600;color:var(--ink2);display:block}
+.rule p{font-size:10px;color:var(--ink4);line-height:1.45;margin-top:3px}
+
+/* deploy */
+.target{padding:16px 18px 15px}
+.kv{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:12px}
+.kv .k{font-size:9px;color:var(--ink4);letter-spacing:.04em}
+.kv .v{font-size:10.5px;color:var(--ink2);font-family:var(--mono);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.scope{display:flex;align-items:center;gap:8px;margin-top:12px}
+.sc{display:flex;align-items:center;gap:7px;height:30px;padding:0 11px 0 9px;border-radius:10px;font-size:11px;font-weight:600;
+  color:var(--ink2);background:rgba(255,255,255,.05);box-shadow:inset 0 0 0 1px rgba(255,255,255,.075)}
+.sc .bx{width:14px;height:14px;border-radius:4.5px;display:grid;place-items:center;background:rgba(255,255,255,.10);
+  box-shadow:inset 0 0 0 1px rgba(255,255,255,.14);color:transparent}
+.sc.on{color:#fff;background:rgba(10,132,255,.16);box-shadow:inset 0 0 0 1px rgba(10,132,255,.34)}
+.sc.on .bx{background:linear-gradient(180deg,#5CB4FF,#0A6BF0);color:#fff;box-shadow:0 4px 10px -2px rgba(10,132,255,.9)}
+.skip{display:flex;align-items:center;gap:8px;margin-top:8px;padding:7px 10px;border-radius:10px;background:rgba(255,255,255,.03);box-shadow:inset 0 0 0 1px rgba(255,255,255,.05);font-size:10px;color:rgba(220,232,255,.45)}
+.t145{font-size:15px}
+.launch{display:flex;align-items:center;gap:10px;margin-top:13px;padding-top:13px;border-top:1px solid rgba(255,255,255,.08)}
+.termp{border-radius:15px;padding:9px 13px;background:linear-gradient(180deg,rgba(3,6,15,.86),rgba(3,6,15,.62));
+  box-shadow:inset 0 0 0 1px rgba(255,255,255,.07),inset 0 1px 0 rgba(255,255,255,.10);
+  font-family:var(--mono);font-size:9.5px;line-height:1.62;color:rgba(226,235,255,.6)}
+.termp .p{color:#64D2FF}.termp .e{color:#FF8A82}.termp .o{color:#7BE8A5}.termp .d{color:rgba(226,235,255,.32)}
+.ring{width:66px;height:66px;border-radius:50%;display:grid;place-items:center;position:relative;
+  background:conic-gradient(from -90deg, var(--c) calc(var(--p) * 1%), rgba(255,255,255,.10) 0)}
+.ring::after{content:"";position:absolute;inset:5px;border-radius:50%;background:rgba(11,15,30,.92);
+  box-shadow:inset 0 0 0 1px rgba(255,255,255,.06)}
+.ring b{position:relative;z-index:2;font-size:13px;font-weight:650;font-variant-numeric:tabular-nums}
+.ring b i{font-size:8.5px;font-style:normal;opacity:.6;margin-left:1px}
+
+/* ==================== LIGHT THEME ==================== */
+:root{
+  --blue:#0A6BF0; --cyan:#0A84FF; --green:#1B8F45; --orange:#B26A00; --red:#C82C22;
+  --indigo:#4B49D6;
+  --ink:#0C1526; --ink2:rgba(14,24,44,.80); --ink3:rgba(14,24,44,.56); --ink4:rgba(14,24,44,.40);
+}
+html,body{background:#e9eef9}
+
+/* ---------- backdrop ---------- */
+.canvas{background:
+   radial-gradient(760px 520px at 6% 2%, rgba(10,132,255,.16), transparent 64%),
+   radial-gradient(680px 520px at 96% 6%, rgba(191,90,242,.13), transparent 65%),
+   radial-gradient(900px 640px at 72% 100%, rgba(100,210,255,.14), transparent 64%),
+   radial-gradient(620px 460px at 22% 92%, rgba(255,55,95,.07), transparent 66%),
+   linear-gradient(158deg,#eef3fc 0%,#f7f9fe 44%,#e8effa 100%)}
+.blob{opacity:.5;filter:blur(104px)}
+.b1{background:rgba(10,132,255,.30)}
+.b2{background:rgba(191,90,242,.22)}
+.b3{background:rgba(100,210,255,.26)}
+.b4{background:rgba(255,55,95,.13)}
+.streak{background:linear-gradient(90deg,transparent,rgba(255,255,255,.95),rgba(140,185,240,.45),transparent);opacity:.75}
+.streak.s2{opacity:.5}
+.streak.s3{opacity:.35}
+
+/* ---------- window ---------- */
+.app{background:linear-gradient(180deg,rgba(250,252,255,.74),rgba(235,241,251,.84));
+  box-shadow:0 70px 130px -60px rgba(23,48,96,.55), 0 0 0 1px rgba(255,255,255,.85),
+             0 0 0 1.5px rgba(20,44,92,.07),
+             inset 0 1px 0 rgba(255,255,255,1), inset 0 -1px 0 rgba(20,44,92,.05);
+  -webkit-backdrop-filter:blur(34px) saturate(150%);backdrop-filter:blur(34px) saturate(150%)}
+.app::before{background:linear-gradient(112deg,rgba(255,255,255,.85),rgba(255,255,255,0) 28%,rgba(255,255,255,0) 74%,rgba(168,206,255,.22) 100%)}
+.app::after{background:linear-gradient(90deg,transparent,rgba(255,255,255,.95) 20%,rgba(255,255,255,1) 50%,rgba(255,255,255,.9) 82%,transparent)}
+
+/* ---------- rail ---------- */
+.rail{border-right:1px solid rgba(20,44,92,.07);
+  background:linear-gradient(180deg,rgba(255,255,255,.62),rgba(244,248,255,.34) 56%,rgba(255,255,255,.5))}
+.nav-item{color:rgba(14,24,44,.60)}
+.nav-item .ic{opacity:.72}
+.nav-item.active{color:#0C1526;
+  background:linear-gradient(180deg,#fff,rgba(255,255,255,.70));
+  box-shadow:inset 0 1px 0 #fff,inset 0 0 0 1px rgba(10,107,240,.10),0 10px 22px -16px rgba(23,48,96,.55),0 2px 6px -4px rgba(23,48,96,.25)}
+.nav-item.active .ic{color:#0A6BF0;filter:none}
+.nav-item.active::before{background:linear-gradient(180deg,#5AAFFF,#0A6BF0);box-shadow:0 0 10px rgba(10,107,240,.55)}
+.nav-badge{color:rgba(14,24,44,.62);background:rgba(20,44,92,.06);box-shadow:inset 0 0 0 1px rgba(20,44,92,.06)}
+.nav-badge.hot{color:#C82C22;background:rgba(255,59,48,.10);box-shadow:inset 0 0 0 1px rgba(255,59,48,.18)}
+.rail-foot{border-top:1px solid rgba(20,44,92,.08)}
+
+/* ---------- main ---------- */
+.main::before{background:
+   radial-gradient(560px 360px at 16% 4%, rgba(10,132,255,.13), transparent 70%),
+   radial-gradient(480px 340px at 88% 0%, rgba(191,90,242,.10), transparent 72%),
+   radial-gradient(460px 320px at 62% 100%, rgba(100,210,255,.10), transparent 74%)}
+.search{color:rgba(14,24,44,.44);background:rgba(255,255,255,.72);
+  box-shadow:inset 0 1px 0 #fff,inset 0 0 0 1px rgba(20,44,92,.09),0 2px 6px -4px rgba(23,48,96,.18)}
+.search .kbd{background:rgba(20,44,92,.07);color:rgba(14,24,44,.42)}
+.live{color:#127A3C;background:rgba(48,209,88,.12);box-shadow:inset 0 1px 0 rgba(255,255,255,.9),inset 0 0 0 1px rgba(38,175,80,.24)}
+.live-dot{box-shadow:0 0 8px rgba(48,209,88,.7)}
+
+/* ---------- glass card ---------- */
+.card{background:linear-gradient(180deg,rgba(255,255,255,.95),rgba(255,255,255,.74));
+  box-shadow:inset 0 1px 0 #fff, inset 0 -1px 0 rgba(120,165,225,.16),
+             0 20px 40px -32px rgba(23,48,96,.42), 0 1px 2px -1px rgba(23,48,96,.10),
+             0 0 0 1px rgba(255,255,255,.55)}
+.card::before{background:linear-gradient(150deg,#fff 0%,rgba(255,255,255,.92) 20%,rgba(150,180,220,.26) 58%,rgba(115,160,225,.38) 100%)}
+.card.soft{background:linear-gradient(180deg,rgba(255,255,255,.78),rgba(255,255,255,.56));
+  box-shadow:inset 0 1px 0 #fff,inset 0 0 0 1px rgba(20,44,92,.05),0 14px 30px -26px rgba(23,48,96,.35)}
+.card.hero{background:
+  radial-gradient(380px 220px at 10% -10%, rgba(10,132,255,.13), transparent 72%),
+  linear-gradient(160deg,rgba(255,255,255,.96),rgba(244,249,255,.84) 46%,rgba(255,255,255,.80));
+  box-shadow:inset 0 1px 0 #fff, 0 24px 48px -34px rgba(10,107,240,.45), 0 0 0 1px rgba(255,255,255,.6)}
+.card.tint-blue{background:linear-gradient(180deg,rgba(10,132,255,.10),rgba(255,255,255,.72))}
+.card.tint-red{background:linear-gradient(180deg,rgba(255,69,58,.09),rgba(255,255,255,.72))}
+.card.tint-green{background:linear-gradient(180deg,rgba(48,209,88,.10),rgba(255,255,255,.72))}
+
+/* helpers */
+.muted{color:rgba(14,24,44,.60)}
+.faint{color:rgba(14,24,44,.42)}
+
+/* chips & pills */
+.chip{color:rgba(14,24,44,.60);background:rgba(20,44,92,.045);box-shadow:inset 0 0 0 1px rgba(20,44,92,.09)}
+.chip.blue{color:#0A5FC8;background:rgba(10,107,240,.09);box-shadow:inset 0 0 0 1px rgba(10,107,240,.22)}
+.chip.green{color:#127A3C;background:rgba(48,209,88,.13);box-shadow:inset 0 0 0 1px rgba(38,175,80,.22)}
+.chip.orange{color:#9A5B00;background:rgba(255,159,10,.12);box-shadow:inset 0 0 0 1px rgba(255,159,10,.26)}
+.pill.ok{color:#127A3C;background:rgba(48,209,88,.14);box-shadow:inset 0 0 0 1px rgba(38,175,80,.28)}
+.pill.run{color:#0A5FC8;background:rgba(10,107,240,.11);box-shadow:inset 0 0 0 1px rgba(10,107,240,.28),0 6px 16px -10px rgba(10,107,240,.6)}
+.pill.warn{color:#9A5B00;background:rgba(255,159,10,.13);box-shadow:inset 0 0 0 1px rgba(255,159,10,.28)}
+.pill.crit{color:#C0271C;background:rgba(255,59,48,.10);box-shadow:inset 0 0 0 1px rgba(255,59,48,.24)}
+.pill.idle{color:rgba(14,24,44,.55);background:rgba(20,44,92,.05);box-shadow:inset 0 0 0 1px rgba(20,44,92,.08)}
+.pill .pd{box-shadow:none}
+
+/* buttons */
+.btn{color:#0C1526;background:linear-gradient(180deg,#fff,rgba(247,250,255,.92));
+  box-shadow:inset 0 1px 0 #fff,inset 0 0 0 1px rgba(20,44,92,.10),0 6px 14px -10px rgba(23,48,96,.45)}
+.btn.primary{color:#fff;background:linear-gradient(180deg,#4096FF,#0A6BF0 62%,#0A5CD6);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.55),inset 0 0 0 1px rgba(255,255,255,.28),0 12px 26px -12px rgba(10,107,240,.75)}
+.btn.ghost{color:rgba(14,24,44,.55);background:transparent}
+.btn.danger{color:#C0271C;background:rgba(255,59,48,.07);box-shadow:inset 0 0 0 1px rgba(255,59,48,.20)}
+.ifield{color:#0C1526;background:rgba(255,255,255,.80);
+  box-shadow:inset 0 1px 0 #fff,inset 0 0 0 1px rgba(20,44,92,.10)}
+.switch{background:rgba(20,44,92,.16);box-shadow:inset 0 0 0 1px rgba(20,44,92,.06)}
+.switch.on{background:linear-gradient(180deg,#3D95FF,#0A6BF0);box-shadow:inset 0 0 0 1px rgba(255,255,255,.3),0 4px 12px -4px rgba(10,107,240,.7)}
+
+/* stats & segmented */
+.stat{border-left:1px solid rgba(20,44,92,.09)}
+.seg{background:rgba(20,44,92,.055);box-shadow:inset 0 1px 2px rgba(23,48,96,.06),inset 0 0 0 1px rgba(20,44,92,.05)}
+.seg .s{color:rgba(14,24,44,.56)}
+.seg .s.on{color:#0C1526;background:linear-gradient(180deg,#fff,rgba(255,255,255,.82));
+  box-shadow:inset 0 1px 0 #fff,inset 0 0 0 1px rgba(20,44,92,.07),0 4px 12px -8px rgba(23,48,96,.5)}
+
+/* release rows */
+.rl{background:linear-gradient(180deg,rgba(255,255,255,.96),rgba(255,255,255,.80));
+  box-shadow:inset 0 1px 0 #fff,inset 0 -1px 0 rgba(120,165,225,.16),
+             0 16px 32px -28px rgba(23,48,96,.45),0 0 0 1px rgba(255,255,255,.55)}
+.rl::before{background:linear-gradient(135deg,#fff 0%,rgba(255,255,255,.85) 26%,rgba(160,190,230,.24) 62%,rgba(115,160,225,.34) 100%)}
+.rl.running{background:linear-gradient(180deg,rgba(232,243,255,.98),rgba(255,255,255,.82));
+  box-shadow:inset 0 1px 0 #fff,0 20px 40px -26px rgba(10,107,240,.35),0 0 0 1px rgba(10,107,240,.14)}
+.rl.open{background:linear-gradient(180deg,#fff,rgba(255,255,255,.85))}
+.tile{background:linear-gradient(180deg,rgba(255,255,255,.95),rgba(240,245,253,.75));
+  box-shadow:inset 0 1px 0 #fff,inset 0 0 0 1px rgba(20,44,92,.07)}
+.tile.ok{color:#127A3C;background:linear-gradient(180deg,rgba(214,247,224,.98),rgba(255,255,255,.85));box-shadow:inset 0 1px 0 #fff,inset 0 0 0 1px rgba(38,175,80,.18)}
+.tile.run{color:#0A5FC8;background:linear-gradient(180deg,rgba(214,235,255,.99),rgba(255,255,255,.86));box-shadow:inset 0 1px 0 #fff,inset 0 0 0 1px rgba(10,107,240,.18),0 8px 18px -12px rgba(10,107,240,.55)}
+.tile.warn{color:#9A5B00;background:linear-gradient(180deg,rgba(255,240,214,.98),rgba(255,255,255,.85));box-shadow:inset 0 1px 0 #fff,inset 0 0 0 1px rgba(255,159,10,.20)}
+.tile.crit{color:#C0271C;background:linear-gradient(180deg,rgba(255,226,224,.98),rgba(255,255,255,.85));box-shadow:inset 0 1px 0 #fff,inset 0 0 0 1px rgba(255,59,48,.18)}
+.ver{color:#0A5FC8;background:rgba(10,107,240,.08);box-shadow:inset 0 0 0 1px rgba(10,107,240,.18)}
+.pipe .seg-b{background:rgba(20,44,92,.10)}
+.pipe .seg-b.ok{background:linear-gradient(90deg,#34C759,#1FA84E);box-shadow:0 1px 4px rgba(31,168,78,.35)}
+.pipe .seg-b.run{background:linear-gradient(90deg,#0A6BF0,#40B6FF);box-shadow:0 1px 6px rgba(10,107,240,.45)}
+.pipe .seg-b.bad{background:linear-gradient(90deg,#FF5F52,#D93A2E);box-shadow:0 1px 4px rgba(217,58,46,.35)}
+.pipe .seg-b.off{background:rgba(20,44,92,.08)}
+
+/* expanded steps */
+.steps{background:rgba(20,44,92,.045);box-shadow:inset 0 1px 2px rgba(23,48,96,.05),inset 0 0 0 1px rgba(20,44,92,.05)}
+.step{background:rgba(255,255,255,.92);box-shadow:inset 0 0 0 1px rgba(20,44,92,.06),0 2px 6px -4px rgba(23,48,96,.25)}
+.step .sl{color:rgba(14,24,44,.78)}
+.step .sl .st{color:rgba(14,24,44,.45)}
+.step .sd{color:rgba(14,24,44,.50)}
+.sdot.off{background:rgba(20,44,92,.22);box-shadow:none}
+.note{border-left:2px solid rgba(10,107,240,.45)}
+
+/* side */
+.rule .idx{color:#0A6BF0}
+.rule b{color:rgba(14,24,44,.80)}
+.spark i{background:linear-gradient(180deg,#3D95FF,rgba(10,132,255,.28))}
+.spark i.now{background:linear-gradient(180deg,#0A6BF0,#7FC4FF);box-shadow:0 0 12px rgba(64,150,255,.55)}
+.envrow{border-top:1px solid rgba(20,44,92,.07)}
+.rule{border-top:1px solid rgba(20,44,92,.07)}
+
+/* deploy */
+.kv .v{color:rgba(14,24,44,.72)}
+.sc{color:rgba(14,24,44,.72);background:rgba(255,255,255,.85);box-shadow:inset 0 0 0 1px rgba(20,44,92,.08)}
+.sc .bx{background:rgba(20,44,92,.06);box-shadow:inset 0 0 0 1px rgba(20,44,92,.12)}
+.sc.on{color:#0A4FB5;background:rgba(10,107,240,.10);box-shadow:inset 0 0 0 1px rgba(10,107,240,.26)}
+.sc.on .bx{background:linear-gradient(180deg,#4096FF,#0A6BF0);color:#fff;box-shadow:0 3px 8px -3px rgba(10,107,240,.8)}
+.skip{background:rgba(20,44,92,.035);box-shadow:inset 0 0 0 1px rgba(20,44,92,.05);color:rgba(14,24,44,.48)}
+.launch{border-top:1px solid rgba(20,44,92,.09)}
+.termp{background:linear-gradient(180deg,#101a30,#0b1425);box-shadow:inset 0 0 0 1px rgba(20,44,92,.18),inset 0 1px 0 rgba(255,255,255,.08),0 12px 28px -20px rgba(16,26,48,.8);
+  color:rgba(232,240,255,.72)}
+.ring{background:conic-gradient(var(--c) calc(var(--p) * 1%), rgba(20,44,92,.09) 0)}
+.ring::after{background:#fff;box-shadow:inset 0 0 0 1px rgba(20,44,92,.06)}
+.termp .p{color:#7CC8FF}.termp .e{color:#FF9A93}.termp .o{color:#7BE8A5}.termp .d{color:rgba(232,240,255,.42)}
+
+.head{position:relative;z-index:2;display:flex;align-items:flex-end;gap:16px;padding:30px 30px 18px}
+.head h1{font-size:26px;font-weight:650;letter-spacing:-.4px;color:#0C1526}
+.head p{font-size:11.5px;color:rgba(14,24,44,.52);margin-top:6px}
+.grid{position:relative;z-index:2;display:grid;grid-template-columns:repeat(6,1fr);gap:12px;padding:0 30px}
+.cell{position:relative;border-radius:18px;padding:13px 12px 12px;
+  background:linear-gradient(180deg,rgba(255,255,255,.96),rgba(255,255,255,.76));
+  box-shadow:inset 0 1px 0 #fff,inset 0 0 0 1px rgba(20,44,92,.055),0 14px 28px -26px rgba(23,48,96,.40)}
+.cell::before{content:"";position:absolute;inset:0;border-radius:inherit;padding:1px;pointer-events:none;
+  background:linear-gradient(150deg,#fff,rgba(255,255,255,.85) 26%,rgba(150,180,220,.22) 62%,rgba(115,160,225,.30));
+  -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);
+  -webkit-mask-composite:xor;mask-composite:exclude}
+.big{height:58px;display:flex;align-items:center;gap:12px;color:#0A6BF0}
+.sizes{display:flex;align-items:center;gap:9px;margin-left:auto;color:rgba(14,24,44,.55)}
+.cell b{display:block;font-size:11px;font-weight:600;color:#0C1526;margin-top:9px}
+.cell span.cap{display:block;font-size:9.5px;color:rgba(14,24,44,.45);margin-top:2px;height:12px}
+.cell code{display:block;font-family:var(--mono);font-size:9px;color:rgba(14,24,44,.4);margin-top:5px}
+.note{position:relative;z-index:2;display:grid;grid-template-columns:repeat(3,1fr);gap:12px;padding:16px 30px 0}
+.note div{display:flex;gap:10px;padding:11px 14px;border-radius:16px;background:rgba(255,255,255,.66);
+  box-shadow:inset 0 1px 0 #fff,inset 0 0 0 1px rgba(20,44,92,.06)}
+.note b{font-family:var(--mono);font-size:10px;color:#0A6BF0;padding-top:1px}
+.note p{font-size:10px;color:rgba(14,24,44,.58);line-height:1.55}
+.note strong{display:block;font-size:11px;font-weight:600;color:#0C1526;margin-bottom:3px}
+</style></head>
+<body style="width:1440px;height:960px;">
+<main data-canvas-root style="width:1440px;height:960px;">
+  <div class="canvas">
+    <div class="blob b1" data-canvas-decoration="true" aria-hidden="true"></div><div class="blob b2" data-canvas-decoration="true" aria-hidden="true"></div><div class="blob b3" data-canvas-decoration="true" aria-hidden="true"></div><div class="blob b4" data-canvas-decoration="true" aria-hidden="true"></div>
+    <div class="streak" data-canvas-decoration="true" aria-hidden="true"></div><div class="streak s2" data-canvas-decoration="true" aria-hidden="true"></div><div class="streak s3" data-canvas-decoration="true" aria-hidden="true"></div>
+    <div class="app">
+<div class="head">
+  <div>
+    <h1>手绘图标库 · 24 × 24</h1>
+    <p>全部路径逐笔自绘，未调用任何系统符号；统一 1.7 描边、圆头、边线极轻外弓</p>
+  </div>
+  <div class="spacer"></div>
+  <span class="chip">24 枚 · 含 10px 适配</span>
+  <span class="chip blue">Hand-drawn</span>
+</div>
+
+<div class="grid">
+<div class="cell"><div class="big"><svg class="ic " width="46" height="46" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.83 3.30Q6.95 2.66 8.38 3.30Q10.70 3.30 10.70 5.62Q11.34 7.00 10.70 8.12Q10.70 10.70 8.12 10.70Q6.95 11.34 5.60 10.70Q3.20 10.70 3.20 8.30Q2.56 7.00 3.20 5.92Q3.20 3.30 5.83 3.30Z"/><path d="M15.92 3.20Q17.10 2.56 18.57 3.20Q20.80 3.20 20.80 5.43Q21.44 6.95 20.80 8.23Q20.80 10.70 18.33 10.70Q17.10 11.34 15.70 10.70Q13.40 10.70 13.40 8.40Q12.76 6.95 13.40 5.72Q13.40 3.20 15.92 3.20Z"/><path d="M5.87 13.50Q7.00 12.86 8.42 13.50Q10.70 13.50 10.70 15.78Q11.34 17.20 10.70 18.38Q10.70 20.90 8.18 20.90Q7.00 21.54 5.65 20.90Q3.30 20.90 3.30 18.55Q2.66 17.20 3.30 16.07Q3.30 13.50 5.87 13.50Z"/><path d="M16.12 13.40Q17.25 12.76 18.68 13.40Q21.00 13.40 21.00 15.73Q21.64 17.15 21.00 18.32Q21.00 20.90 18.43 20.90Q17.25 21.54 15.90 20.90Q13.50 20.90 13.50 18.50Q12.86 17.15 13.50 16.02Q13.50 13.40 16.12 13.40Z"/></svg><div class="sizes"><svg class="ic " width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.83 3.30Q6.95 2.66 8.38 3.30Q10.70 3.30 10.70 5.62Q11.34 7.00 10.70 8.12Q10.70 10.70 8.12 10.70Q6.95 11.34 5.60 10.70Q3.20 10.70 3.20 8.30Q2.56 7.00 3.20 5.92Q3.20 3.30 5.83 3.30Z"/><path d="M15.92 3.20Q17.10 2.56 18.57 3.20Q20.80 3.20 20.80 5.43Q21.44 6.95 20.80 8.23Q20.80 10.70 18.33 10.70Q17.10 11.34 15.70 10.70Q13.40 10.70 13.40 8.40Q12.76 6.95 13.40 5.72Q13.40 3.20 15.92 3.20Z"/><path d="M5.87 13.50Q7.00 12.86 8.42 13.50Q10.70 13.50 10.70 15.78Q11.34 17.20 10.70 18.38Q10.70 20.90 8.18 20.90Q7.00 21.54 5.65 20.90Q3.30 20.90 3.30 18.55Q2.66 17.20 3.30 16.07Q3.30 13.50 5.87 13.50Z"/><path d="M16.12 13.40Q17.25 12.76 18.68 13.40Q21.00 13.40 21.00 15.73Q21.64 17.15 21.00 18.32Q21.00 20.90 18.43 20.90Q17.25 21.54 15.90 20.90Q13.50 20.90 13.50 18.50Q12.86 17.15 13.50 16.02Q13.50 13.40 16.12 13.40Z"/></svg><svg class="ic " width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.83 3.30Q6.95 2.66 8.38 3.30Q10.70 3.30 10.70 5.62Q11.34 7.00 10.70 8.12Q10.70 10.70 8.12 10.70Q6.95 11.34 5.60 10.70Q3.20 10.70 3.20 8.30Q2.56 7.00 3.20 5.92Q3.20 3.30 5.83 3.30Z"/><path d="M15.92 3.20Q17.10 2.56 18.57 3.20Q20.80 3.20 20.80 5.43Q21.44 6.95 20.80 8.23Q20.80 10.70 18.33 10.70Q17.10 11.34 15.70 10.70Q13.40 10.70 13.40 8.40Q12.76 6.95 13.40 5.72Q13.40 3.20 15.92 3.20Z"/><path d="M5.87 13.50Q7.00 12.86 8.42 13.50Q10.70 13.50 10.70 15.78Q11.34 17.20 10.70 18.38Q10.70 20.90 8.18 20.90Q7.00 21.54 5.65 20.90Q3.30 20.90 3.30 18.55Q2.66 17.20 3.30 16.07Q3.30 13.50 5.87 13.50Z"/><path d="M16.12 13.40Q17.25 12.76 18.68 13.40Q21.00 13.40 21.00 15.73Q21.64 17.15 21.00 18.32Q21.00 20.90 18.43 20.90Q17.25 21.54 15.90 20.90Q13.50 20.90 13.50 18.50Q12.86 17.15 13.50 16.02Q13.50 13.40 16.12 13.40Z"/></svg><svg class="ic " width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.83 3.30Q6.95 2.66 8.38 3.30Q10.70 3.30 10.70 5.62Q11.34 7.00 10.70 8.12Q10.70 10.70 8.12 10.70Q6.95 11.34 5.60 10.70Q3.20 10.70 3.20 8.30Q2.56 7.00 3.20 5.92Q3.20 3.30 5.83 3.30Z"/><path d="M15.92 3.20Q17.10 2.56 18.57 3.20Q20.80 3.20 20.80 5.43Q21.44 6.95 20.80 8.23Q20.80 10.70 18.33 10.70Q17.10 11.34 15.70 10.70Q13.40 10.70 13.40 8.40Q12.76 6.95 13.40 5.72Q13.40 3.20 15.92 3.20Z"/><path d="M5.87 13.50Q7.00 12.86 8.42 13.50Q10.70 13.50 10.70 15.78Q11.34 17.20 10.70 18.38Q10.70 20.90 8.18 20.90Q7.00 21.54 5.65 20.90Q3.30 20.90 3.30 18.55Q2.66 17.20 3.30 16.07Q3.30 13.50 5.87 13.50Z"/><path d="M16.12 13.40Q17.25 12.76 18.68 13.40Q21.00 13.40 21.00 15.73Q21.64 17.15 21.00 18.32Q21.00 20.90 18.43 20.90Q17.25 21.54 15.90 20.90Q13.50 20.90 13.50 18.50Q12.86 17.15 13.50 16.02Q13.50 13.40 16.12 13.40Z"/></svg></div></div><b>总览</b><span class="cap">四格 · 半径不等</span><code>grid</code></div><div class="cell"><div class="big"><svg class="ic " width="46" height="46" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.63 3.70Q12.00 3.06 18.68 3.70Q21.10 3.70 21.10 6.12Q21.74 7.10 21.10 7.82Q21.10 10.50 18.42 10.50Q12.00 11.14 5.40 10.50Q2.90 10.50 2.90 8.00Q2.26 7.10 2.90 6.43Q2.90 3.70 5.63 3.70Z"/><path d="M5.48 13.60Q11.95 12.96 18.73 13.60Q21.10 13.60 21.10 15.97Q21.74 16.95 21.10 17.67Q21.10 20.30 18.47 20.30Q11.95 20.94 5.25 20.30Q2.80 20.30 2.80 17.85Q2.16 16.95 2.80 16.28Q2.80 13.60 5.48 13.60Z"/><path d="M6.30 6.55A0.63 0.47 0 1 1 6.30 7.65A0.47 0.63 0 1 1 6.30 6.59"/><path d="M6.30 16.45A0.63 0.47 0 1 1 6.30 17.55A0.47 0.63 0 1 1 6.30 16.49"/></svg><div class="sizes"><svg class="ic " width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.63 3.70Q12.00 3.06 18.68 3.70Q21.10 3.70 21.10 6.12Q21.74 7.10 21.10 7.82Q21.10 10.50 18.42 10.50Q12.00 11.14 5.40 10.50Q2.90 10.50 2.90 8.00Q2.26 7.10 2.90 6.43Q2.90 3.70 5.63 3.70Z"/><path d="M5.48 13.60Q11.95 12.96 18.73 13.60Q21.10 13.60 21.10 15.97Q21.74 16.95 21.10 17.67Q21.10 20.30 18.47 20.30Q11.95 20.94 5.25 20.30Q2.80 20.30 2.80 17.85Q2.16 16.95 2.80 16.28Q2.80 13.60 5.48 13.60Z"/><path d="M6.30 6.55A0.63 0.47 0 1 1 6.30 7.65A0.47 0.63 0 1 1 6.30 6.59"/><path d="M6.30 16.45A0.63 0.47 0 1 1 6.30 17.55A0.47 0.63 0 1 1 6.30 16.49"/></svg><svg class="ic " width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.63 3.70Q12.00 3.06 18.68 3.70Q21.10 3.70 21.10 6.12Q21.74 7.10 21.10 7.82Q21.10 10.50 18.42 10.50Q12.00 11.14 5.40 10.50Q2.90 10.50 2.90 8.00Q2.26 7.10 2.90 6.43Q2.90 3.70 5.63 3.70Z"/><path d="M5.48 13.60Q11.95 12.96 18.73 13.60Q21.10 13.60 21.10 15.97Q21.74 16.95 21.10 17.67Q21.10 20.30 18.47 20.30Q11.95 20.94 5.25 20.30Q2.80 20.30 2.80 17.85Q2.16 16.95 2.80 16.28Q2.80 13.60 5.48 13.60Z"/><path d="M6.30 6.55A0.63 0.47 0 1 1 6.30 7.65A0.47 0.63 0 1 1 6.30 6.59"/><path d="M6.30 16.45A0.63 0.47 0 1 1 6.30 17.55A0.47 0.63 0 1 1 6.30 16.49"/></svg><svg class="ic " width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.63 3.70Q12.00 3.06 18.68 3.70Q21.10 3.70 21.10 6.12Q21.74 7.10 21.10 7.82Q21.10 10.50 18.42 10.50Q12.00 11.14 5.40 10.50Q2.90 10.50 2.90 8.00Q2.26 7.10 2.90 6.43Q2.90 3.70 5.63 3.70Z"/><path d="M5.48 13.60Q11.95 12.96 18.73 13.60Q21.10 13.60 21.10 15.97Q21.74 16.95 21.10 17.67Q21.10 20.30 18.47 20.30Q11.95 20.94 5.25 20.30Q2.80 20.30 2.80 17.85Q2.16 16.95 2.80 16.28Q2.80 13.60 5.48 13.60Z"/><path d="M6.30 6.55A0.63 0.47 0 1 1 6.30 7.65A0.47 0.63 0 1 1 6.30 6.59"/><path d="M6.30 16.45A0.63 0.47 0 1 1 6.30 17.55A0.47 0.63 0 1 1 6.30 16.49"/></svg></div></div><b>服务清单</b><span class="cap">双层机架 + 指示灯</span><code>server</code></div><div class="cell"><div class="big"><svg class="ic " width="46" height="46" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.30 3.75A2.55 2.15 0 1 1 5.30 8.45A2.15 2.55 0 1 1 5.30 3.79"/><path d="M18.70 4.00A2.50 2.10 0 1 1 18.70 8.60A2.10 2.50 0 1 1 18.70 4.04"/><path d="M12.00 15.65A2.55 2.15 0 1 1 12.00 20.35A2.15 2.55 0 1 1 12.00 15.69"/><path d="M7.70 6.10Q11.99 6.97 16.30 6.25"/><path d="M6.40 8.30Q9.33 11.58 10.90 15.70"/><path d="M17.60 8.40Q14.67 11.58 13.10 15.60"/></svg><div class="sizes"><svg class="ic " width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.30 3.75A2.55 2.15 0 1 1 5.30 8.45A2.15 2.55 0 1 1 5.30 3.79"/><path d="M18.70 4.00A2.50 2.10 0 1 1 18.70 8.60A2.10 2.50 0 1 1 18.70 4.04"/><path d="M12.00 15.65A2.55 2.15 0 1 1 12.00 20.35A2.15 2.55 0 1 1 12.00 15.69"/><path d="M7.70 6.10Q11.99 6.97 16.30 6.25"/><path d="M6.40 8.30Q9.33 11.58 10.90 15.70"/><path d="M17.60 8.40Q14.67 11.58 13.10 15.60"/></svg><svg class="ic " width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.30 3.75A2.55 2.15 0 1 1 5.30 8.45A2.15 2.55 0 1 1 5.30 3.79"/><path d="M18.70 4.00A2.50 2.10 0 1 1 18.70 8.60A2.10 2.50 0 1 1 18.70 4.04"/><path d="M12.00 15.65A2.55 2.15 0 1 1 12.00 20.35A2.15 2.55 0 1 1 12.00 15.69"/><path d="M7.70 6.10Q11.99 6.97 16.30 6.25"/><path d="M6.40 8.30Q9.33 11.58 10.90 15.70"/><path d="M17.60 8.40Q14.67 11.58 13.10 15.60"/></svg><svg class="ic " width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.30 3.75A2.55 2.15 0 1 1 5.30 8.45A2.15 2.55 0 1 1 5.30 3.79"/><path d="M18.70 4.00A2.50 2.10 0 1 1 18.70 8.60A2.10 2.50 0 1 1 18.70 4.04"/><path d="M12.00 15.65A2.55 2.15 0 1 1 12.00 20.35A2.15 2.55 0 1 1 12.00 15.69"/><path d="M7.70 6.10Q11.99 6.97 16.30 6.25"/><path d="M6.40 8.30Q9.33 11.58 10.90 15.70"/><path d="M17.60 8.40Q14.67 11.58 13.10 15.60"/></svg></div></div><b>依赖拓扑</b><span class="cap">三节点 + 弯曲连线</span><code>topology</code></div><div class="cell"><div class="big"><svg class="ic " width="46" height="46" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.3Q7.6 5.4 3.4 7.6Q12 12.2 20.6 7.6Q16.4 5.4 12 3.3Z"/><path d="M3.5 12.4Q12 16.9 20.5 12.4"/><path d="M3.5 16.9Q12 21.3 20.5 16.9"/></svg><div class="sizes"><svg class="ic " width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.3Q7.6 5.4 3.4 7.6Q12 12.2 20.6 7.6Q16.4 5.4 12 3.3Z"/><path d="M3.5 12.4Q12 16.9 20.5 12.4"/><path d="M3.5 16.9Q12 21.3 20.5 16.9"/></svg><svg class="ic " width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.3Q7.6 5.4 3.4 7.6Q12 12.2 20.6 7.6Q16.4 5.4 12 3.3Z"/><path d="M3.5 12.4Q12 16.9 20.5 12.4"/><path d="M3.5 16.9Q12 21.3 20.5 16.9"/></svg><svg class="ic " width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.3Q7.6 5.4 3.4 7.6Q12 12.2 20.6 7.6Q16.4 5.4 12 3.3Z"/><path d="M3.5 12.4Q12 16.9 20.5 12.4"/><path d="M3.5 16.9Q12 21.3 20.5 16.9"/></svg></div></div><b>模型池</b><span class="cap">三层叠板</span><code>pool</code></div><div class="cell"><div class="big"><svg class="ic " width="46" height="46" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.9 3.4H7.4C5.7 3.5 5.0 4.3 5.0 6.0V18.3C5.1 20.0 5.9 20.7 7.6 20.6H16.4C18.1 20.6 18.9 19.8 18.9 18.1V8.3L13.9 3.4Z"/><path d="M13.8 3.6V7.3C13.8 7.9 14.2 8.3 14.8 8.3H18.7"/><path d="M8.80 12.90Q11.95 13.47 15.10 12.85"/><path d="M8.80 16.50Q10.81 15.93 12.80 16.55"/></svg><div class="sizes"><svg class="ic " width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.9 3.4H7.4C5.7 3.5 5.0 4.3 5.0 6.0V18.3C5.1 20.0 5.9 20.7 7.6 20.6H16.4C18.1 20.6 18.9 19.8 18.9 18.1V8.3L13.9 3.4Z"/><path d="M13.8 3.6V7.3C13.8 7.9 14.2 8.3 14.8 8.3H18.7"/><path d="M8.80 12.90Q11.95 13.47 15.10 12.85"/><path d="M8.80 16.50Q10.81 15.93 12.80 16.55"/></svg><svg class="ic " width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.9 3.4H7.4C5.7 3.5 5.0 4.3 5.0 6.0V18.3C5.1 20.0 5.9 20.7 7.6 20.6H16.4C18.1 20.6 18.9 19.8 18.9 18.1V8.3L13.9 3.4Z"/><path d="M13.8 3.6V7.3C13.8 7.9 14.2 8.3 14.8 8.3H18.7"/><path d="M8.80 12.90Q11.95 13.47 15.10 12.85"/><path d="M8.80 16.50Q10.81 15.93 12.80 16.55"/></svg><svg class="ic " width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.9 3.4H7.4C5.7 3.5 5.0 4.3 5.0 6.0V18.3C5.1 20.0 5.9 20.7 7.6 20.6H16.4C18.1 20.6 18.9 19.8 18.9 18.1V8.3L13.9 3.4Z"/><path d="M13.8 3.6V7.3C13.8 7.9 14.2 8.3 14.8 8.3H18.7"/><path d="M8.80 12.90Q11.95 13.47 15.10 12.85"/><path d="M8.80 16.50Q10.81 15.93 12.80 16.55"/></svg></div></div><b>日志中心</b><span class="cap">折角纸 + 两行字</span><code>logs</code></div><div class="cell"><div class="big"><svg class="ic " width="46" height="46" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5C14.6 5.7 15.9 8.9 15.6 12.5C15.5 14.1 15.1 15.5 14.6 16.6H9.4C8.9 15.5 8.5 14.1 8.4 12.5C8.1 8.9 9.4 5.7 12 3.5Z"/><path d="M12.00 7.95A1.45 1.25 0 1 1 12.00 10.65A1.25 1.45 0 1 1 12.00 7.99"/><path d="M8.5 12.7C7.0 13.7 6.2 15.2 6.3 16.9L8.7 15.9"/><path d="M15.5 12.7C17.0 13.7 17.8 15.2 17.7 16.9L15.3 15.9"/><path d="M10.5 16.8C10.8 18.4 11.3 19.7 12 20.7C12.7 19.7 13.2 18.4 13.5 16.8"/></svg><div class="sizes"><svg class="ic " width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5C14.6 5.7 15.9 8.9 15.6 12.5C15.5 14.1 15.1 15.5 14.6 16.6H9.4C8.9 15.5 8.5 14.1 8.4 12.5C8.1 8.9 9.4 5.7 12 3.5Z"/><path d="M12.00 7.95A1.45 1.25 0 1 1 12.00 10.65A1.25 1.45 0 1 1 12.00 7.99"/><path d="M8.5 12.7C7.0 13.7 6.2 15.2 6.3 16.9L8.7 15.9"/><path d="M15.5 12.7C17.0 13.7 17.8 15.2 17.7 16.9L15.3 15.9"/><path d="M10.5 16.8C10.8 18.4 11.3 19.7 12 20.7C12.7 19.7 13.2 18.4 13.5 16.8"/></svg><svg class="ic " width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5C14.6 5.7 15.9 8.9 15.6 12.5C15.5 14.1 15.1 15.5 14.6 16.6H9.4C8.9 15.5 8.5 14.1 8.4 12.5C8.1 8.9 9.4 5.7 12 3.5Z"/><path d="M12.00 7.95A1.45 1.25 0 1 1 12.00 10.65A1.25 1.45 0 1 1 12.00 7.99"/><path d="M8.5 12.7C7.0 13.7 6.2 15.2 6.3 16.9L8.7 15.9"/><path d="M15.5 12.7C17.0 13.7 17.8 15.2 17.7 16.9L15.3 15.9"/><path d="M10.5 16.8C10.8 18.4 11.3 19.7 12 20.7C12.7 19.7 13.2 18.4 13.5 16.8"/></svg><svg class="ic " width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5C14.6 5.7 15.9 8.9 15.6 12.5C15.5 14.1 15.1 15.5 14.6 16.6H9.4C8.9 15.5 8.5 14.1 8.4 12.5C8.1 8.9 9.4 5.7 12 3.5Z"/><path d="M12.00 7.95A1.45 1.25 0 1 1 12.00 10.65A1.25 1.45 0 1 1 12.00 7.99"/><path d="M8.5 12.7C7.0 13.7 6.2 15.2 6.3 16.9L8.7 15.9"/><path d="M15.5 12.7C17.0 13.7 17.8 15.2 17.7 16.9L15.3 15.9"/><path d="M10.5 16.8C10.8 18.4 11.3 19.7 12 20.7C12.7 19.7 13.2 18.4 13.5 16.8"/></svg></div></div><b>发布流水</b><span class="cap">直立火箭 · 自绘轮廓</span><code>rocket</code></div><div class="cell"><div class="big"><svg class="ic " width="46" height="46" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.7 17.5C4.5 17.4 3.2 15.9 3.3 13.9C3.4 12.0 4.7 10.7 6.4 10.6C6.7 7.9 8.7 6.1 11.2 6.1C13.7 6.1 15.7 7.9 16.0 10.4C18.3 10.5 20.1 12.1 20.1 14.1C20.1 16.2 18.5 17.6 16.4 17.6"/><path d="M12.00 20.60Q12.61 16.60 12.02 12.60"/><path d="M9.2 15.2L12 12.4L14.8 15.1"/></svg><div class="sizes"><svg class="ic " width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.7 17.5C4.5 17.4 3.2 15.9 3.3 13.9C3.4 12.0 4.7 10.7 6.4 10.6C6.7 7.9 8.7 6.1 11.2 6.1C13.7 6.1 15.7 7.9 16.0 10.4C18.3 10.5 20.1 12.1 20.1 14.1C20.1 16.2 18.5 17.6 16.4 17.6"/><path d="M12.00 20.60Q12.61 16.60 12.02 12.60"/><path d="M9.2 15.2L12 12.4L14.8 15.1"/></svg><svg class="ic " width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.7 17.5C4.5 17.4 3.2 15.9 3.3 13.9C3.4 12.0 4.7 10.7 6.4 10.6C6.7 7.9 8.7 6.1 11.2 6.1C13.7 6.1 15.7 7.9 16.0 10.4C18.3 10.5 20.1 12.1 20.1 14.1C20.1 16.2 18.5 17.6 16.4 17.6"/><path d="M12.00 20.60Q12.61 16.60 12.02 12.60"/><path d="M9.2 15.2L12 12.4L14.8 15.1"/></svg><svg class="ic " width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.7 17.5C4.5 17.4 3.2 15.9 3.3 13.9C3.4 12.0 4.7 10.7 6.4 10.6C6.7 7.9 8.7 6.1 11.2 6.1C13.7 6.1 15.7 7.9 16.0 10.4C18.3 10.5 20.1 12.1 20.1 14.1C20.1 16.2 18.5 17.6 16.4 17.6"/><path d="M12.00 20.60Q12.61 16.60 12.02 12.60"/><path d="M9.2 15.2L12 12.4L14.8 15.1"/></svg></div></div><b>一键上线</b><span class="cap">云 + 下行箭头</span><code>deploy</code></div><div class="cell"><div class="big"><svg class="ic " width="46" height="46" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.7C15.4 3.7 17.5 6.2 17.5 9.4V14.1C17.5 15.5 18.0 16.5 18.8 17.3C17.2 17.5 15.2 17.6 12 17.6C8.8 17.6 6.8 17.5 5.2 17.3C6.0 16.5 6.5 15.5 6.5 14.1V9.4C6.5 6.2 8.6 3.7 12 3.7Z"/><path d="M9.9 20.4C10.4 21.2 11.2 21.6 12 21.6C12.8 21.6 13.6 21.2 14.1 20.4"/></svg><div class="sizes"><svg class="ic " width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.7C15.4 3.7 17.5 6.2 17.5 9.4V14.1C17.5 15.5 18.0 16.5 18.8 17.3C17.2 17.5 15.2 17.6 12 17.6C8.8 17.6 6.8 17.5 5.2 17.3C6.0 16.5 6.5 15.5 6.5 14.1V9.4C6.5 6.2 8.6 3.7 12 3.7Z"/><path d="M9.9 20.4C10.4 21.2 11.2 21.6 12 21.6C12.8 21.6 13.6 21.2 14.1 20.4"/></svg><svg class="ic " width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.7C15.4 3.7 17.5 6.2 17.5 9.4V14.1C17.5 15.5 18.0 16.5 18.8 17.3C17.2 17.5 15.2 17.6 12 17.6C8.8 17.6 6.8 17.5 5.2 17.3C6.0 16.5 6.5 15.5 6.5 14.1V9.4C6.5 6.2 8.6 3.7 12 3.7Z"/><path d="M9.9 20.4C10.4 21.2 11.2 21.6 12 21.6C12.8 21.6 13.6 21.2 14.1 20.4"/></svg><svg class="ic " width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.7C15.4 3.7 17.5 6.2 17.5 9.4V14.1C17.5 15.5 18.0 16.5 18.8 17.3C17.2 17.5 15.2 17.6 12 17.6C8.8 17.6 6.8 17.5 5.2 17.3C6.0 16.5 6.5 15.5 6.5 14.1V9.4C6.5 6.2 8.6 3.7 12 3.7Z"/><path d="M9.9 20.4C10.4 21.2 11.2 21.6 12 21.6C12.8 21.6 13.6 21.2 14.1 20.4"/></svg></div></div><b>事件与告警</b><span class="cap">钟体 + 钟舌</span><code>bell</code></div><div class="cell"><div class="big"><svg class="ic " width="46" height="46" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.00 7.20Q8.76 7.75 13.50 7.10"/><path d="M15.80 5.05A2.22 1.98 0 1 1 15.80 9.25A1.98 2.22 0 1 1 15.80 5.09"/><path d="M18.10 7.20Q19.50 7.59 20.90 7.18"/><path d="M4.00 16.90Q5.50 17.30 7.00 16.90"/><path d="M9.40 14.80A2.22 1.98 0 1 1 9.40 19.00A1.98 2.22 0 1 1 9.40 14.84"/><path d="M11.70 16.90Q16.30 17.47 20.90 16.85"/></svg><div class="sizes"><svg class="ic " width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.00 7.20Q8.76 7.75 13.50 7.10"/><path d="M15.80 5.05A2.22 1.98 0 1 1 15.80 9.25A1.98 2.22 0 1 1 15.80 5.09"/><path d="M18.10 7.20Q19.50 7.59 20.90 7.18"/><path d="M4.00 16.90Q5.50 17.30 7.00 16.90"/><path d="M9.40 14.80A2.22 1.98 0 1 1 9.40 19.00A1.98 2.22 0 1 1 9.40 14.84"/><path d="M11.70 16.90Q16.30 17.47 20.90 16.85"/></svg><svg class="ic " width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.00 7.20Q8.76 7.75 13.50 7.10"/><path d="M15.80 5.05A2.22 1.98 0 1 1 15.80 9.25A1.98 2.22 0 1 1 15.80 5.09"/><path d="M18.10 7.20Q19.50 7.59 20.90 7.18"/><path d="M4.00 16.90Q5.50 17.30 7.00 16.90"/><path d="M9.40 14.80A2.22 1.98 0 1 1 9.40 19.00A1.98 2.22 0 1 1 9.40 14.84"/><path d="M11.70 16.90Q16.30 17.47 20.90 16.85"/></svg><svg class="ic " width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.00 7.20Q8.76 7.75 13.50 7.10"/><path d="M15.80 5.05A2.22 1.98 0 1 1 15.80 9.25A1.98 2.22 0 1 1 15.80 5.09"/><path d="M18.10 7.20Q19.50 7.59 20.90 7.18"/><path d="M4.00 16.90Q5.50 17.30 7.00 16.90"/><path d="M9.40 14.80A2.22 1.98 0 1 1 9.40 19.00A1.98 2.22 0 1 1 9.40 14.84"/><path d="M11.70 16.90Q16.30 17.47 20.90 16.85"/></svg></div></div><b>平台设置</b><span class="cap">双滑轨 + 旋钮</span><code>settings</code></div><div class="cell"><div class="big"><svg class="ic " width="46" height="46" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.80 4.50A6.50 6.10 0 1 1 10.80 17.10A6.10 6.50 0 1 1 10.80 4.54"/><path d="M15.5 15.7C17.1 17.2 18.9 19.0 20.1 20.2"/></svg><div class="sizes"><svg class="ic " width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.80 4.50A6.50 6.10 0 1 1 10.80 17.10A6.10 6.50 0 1 1 10.80 4.54"/><path d="M15.5 15.7C17.1 17.2 18.9 19.0 20.1 20.2"/></svg><svg class="ic " width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.80 4.50A6.50 6.10 0 1 1 10.80 17.10A6.10 6.50 0 1 1 10.80 4.54"/><path d="M15.5 15.7C17.1 17.2 18.9 19.0 20.1 20.2"/></svg><svg class="ic " width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.80 4.50A6.50 6.10 0 1 1 10.80 17.10A6.10 6.50 0 1 1 10.80 4.54"/><path d="M15.5 15.7C17.1 17.2 18.9 19.0 20.1 20.2"/></svg></div></div><b>搜索</b><span class="cap">镜片 + 手绘手柄</span><code>search</code></div><div class="cell"><div class="big"><svg class="ic " width="46" height="46" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18.65 14.76A7.2 7.2 0 1 1 18.65 9.24"/><path d="M19.95 12.38L16.45 10.06L20.78 8.26Z" fill="currentColor" stroke="none" stroke-width="0"/></svg><div class="sizes"><svg class="ic " width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18.65 14.76A7.2 7.2 0 1 1 18.65 9.24"/><path d="M19.95 12.38L16.45 10.06L20.78 8.26Z" fill="currentColor" stroke="none" stroke-width="0"/></svg><svg class="ic " width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18.65 14.76A7.2 7.2 0 1 1 18.65 9.24"/><path d="M19.95 12.38L16.45 10.06L20.78 8.26Z" fill="currentColor" stroke="none" stroke-width="0"/></svg><svg class="ic " width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18.65 14.76A7.2 7.2 0 1 1 18.65 9.24"/><path d="M19.95 12.38L16.45 10.06L20.78 8.26Z" fill="currentColor" stroke="none" stroke-width="0"/></svg></div></div><b>刷新</b><span class="cap">开口圆 + 实心箭头</span><code>refresh</code></div><div class="cell"><div class="big"><svg class="ic " width="46" height="46" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.05 5.40Q11.43 12.00 12.00 18.60"/><path d="M5.50 12.05Q12.00 11.43 18.50 12.00"/></svg><div class="sizes"><svg class="ic " width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.05 5.40Q11.43 12.00 12.00 18.60"/><path d="M5.50 12.05Q12.00 11.43 18.50 12.00"/></svg><svg class="ic " width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.05 5.40Q11.43 12.00 12.00 18.60"/><path d="M5.50 12.05Q12.00 11.43 18.50 12.00"/></svg><svg class="ic " width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.05 5.40Q11.43 12.00 12.00 18.60"/><path d="M5.50 12.05Q12.00 11.43 18.50 12.00"/></svg></div></div><b>新增</b><span class="cap">横竖各一笔</span><code>plus</code></div><div class="cell"><div class="big"><svg class="ic " width="46" height="46" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.10 10.85A1.23 1.07 0 1 1 6.10 13.15A1.07 1.23 0 1 1 6.10 10.89"/><path d="M12.00 10.90A1.23 1.07 0 1 1 12.00 13.20A1.07 1.23 0 1 1 12.00 10.94"/><path d="M17.90 10.85A1.23 1.07 0 1 1 17.90 13.15A1.07 1.23 0 1 1 17.90 10.89"/></svg><div class="sizes"><svg class="ic " width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.10 10.85A1.23 1.07 0 1 1 6.10 13.15A1.07 1.23 0 1 1 6.10 10.89"/><path d="M12.00 10.90A1.23 1.07 0 1 1 12.00 13.20A1.07 1.23 0 1 1 12.00 10.94"/><path d="M17.90 10.85A1.23 1.07 0 1 1 17.90 13.15A1.07 1.23 0 1 1 17.90 10.89"/></svg><svg class="ic " width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.10 10.85A1.23 1.07 0 1 1 6.10 13.15A1.07 1.23 0 1 1 6.10 10.89"/><path d="M12.00 10.90A1.23 1.07 0 1 1 12.00 13.20A1.07 1.23 0 1 1 12.00 10.94"/><path d="M17.90 10.85A1.23 1.07 0 1 1 17.90 13.15A1.07 1.23 0 1 1 17.90 10.89"/></svg><svg class="ic " width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.10 10.85A1.23 1.07 0 1 1 6.10 13.15A1.07 1.23 0 1 1 6.10 10.89"/><path d="M12.00 10.90A1.23 1.07 0 1 1 12.00 13.20A1.07 1.23 0 1 1 12.00 10.94"/><path d="M17.90 10.85A1.23 1.07 0 1 1 17.90 13.15A1.07 1.23 0 1 1 17.90 10.89"/></svg></div></div><b>更多</b><span class="cap">三点 · 半径微差</span><code>more</code></div><div class="cell"><div class="big"><svg class="ic " width="46" height="46" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.3 6.2C11.3 8.3 13.3 10.3 14.8 11.85C13.2 13.5 11.2 15.6 9.2 17.7"/></svg><div class="sizes"><svg class="ic " width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.3 6.2C11.3 8.3 13.3 10.3 14.8 11.85C13.2 13.5 11.2 15.6 9.2 17.7"/></svg><svg class="ic " width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.3 6.2C11.3 8.3 13.3 10.3 14.8 11.85C13.2 13.5 11.2 15.6 9.2 17.7"/></svg><svg class="ic " width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.3 6.2C11.3 8.3 13.3 10.3 14.8 11.85C13.2 13.5 11.2 15.6 9.2 17.7"/></svg></div></div><b>展开</b><span class="cap">单笔折角</span><code>chevron</code></div><div class="cell"><div class="big"><svg class="ic " width="46" height="46" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.9 12.3C6.4 13.7 7.9 15.3 9.3 16.8C11.7 13.4 15.1 9.5 19.2 6.9"/></svg><div class="sizes"><svg class="ic " width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.9 12.3C6.4 13.7 7.9 15.3 9.3 16.8C11.7 13.4 15.1 9.5 19.2 6.9"/></svg><svg class="ic " width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.9 12.3C6.4 13.7 7.9 15.3 9.3 16.8C11.7 13.4 15.1 9.5 19.2 6.9"/></svg><svg class="ic " width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.9 12.3C6.4 13.7 7.9 15.3 9.3 16.8C11.7 13.4 15.1 9.5 19.2 6.9"/></svg></div></div><b>通过</b><span class="cap">两段对勾</span><code>check</code></div><div class="cell"><div class="big"><svg class="ic " width="46" height="46" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.00 3.80A8.40 8.00 0 1 1 12.00 20.20A8.00 8.40 0 1 1 12.00 3.84"/><path d="M12 7.4C12 9.4 12 10.9 12.1 12.2C12.9 12.7 13.9 13.2 15.1 13.7"/></svg><div class="sizes"><svg class="ic " width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.00 3.80A8.40 8.00 0 1 1 12.00 20.20A8.00 8.40 0 1 1 12.00 3.84"/><path d="M12 7.4C12 9.4 12 10.9 12.1 12.2C12.9 12.7 13.9 13.2 15.1 13.7"/></svg><svg class="ic " width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.00 3.80A8.40 8.00 0 1 1 12.00 20.20A8.00 8.40 0 1 1 12.00 3.84"/><path d="M12 7.4C12 9.4 12 10.9 12.1 12.2C12.9 12.7 13.9 13.2 15.1 13.7"/></svg><svg class="ic " width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.00 3.80A8.40 8.00 0 1 1 12.00 20.20A8.00 8.40 0 1 1 12.00 3.84"/><path d="M12 7.4C12 9.4 12 10.9 12.1 12.2C12.9 12.7 13.9 13.2 15.1 13.7"/></svg></div></div><b>耗时</b><span class="cap">表盘 + 分针</span><code>clock</code></div><div class="cell"><div class="big"><svg class="ic " width="46" height="46" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.2 5.6C8.2 9.5 8.2 15.4 8.3 18.5C11.9 16.5 15.5 14.4 18.8 12.1C15.6 9.9 11.9 7.7 8.2 5.6Z"/></svg><div class="sizes"><svg class="ic " width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.2 5.6C8.2 9.5 8.2 15.4 8.3 18.5C11.9 16.5 15.5 14.4 18.8 12.1C15.6 9.9 11.9 7.7 8.2 5.6Z"/></svg><svg class="ic " width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.2 5.6C8.2 9.5 8.2 15.4 8.3 18.5C11.9 16.5 15.5 14.4 18.8 12.1C15.6 9.9 11.9 7.7 8.2 5.6Z"/></svg><svg class="ic " width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.2 5.6C8.2 9.5 8.2 15.4 8.3 18.5C11.9 16.5 15.5 14.4 18.8 12.1C15.6 9.9 11.9 7.7 8.2 5.6Z"/></svg></div></div><b>运行</b><span class="cap">圆角三角</span><code>play</code></div><div class="cell"><div class="big"><svg class="ic " width="46" height="46" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.3C9.4 4.4 7.0 5.2 5.1 5.9C5.2 10.3 5.6 14.4 7.8 17.2C9.2 18.9 10.6 20.0 12 20.7C13.4 20.0 14.8 18.9 16.2 17.2C18.4 14.4 18.8 10.3 18.9 5.9C17.0 5.2 14.6 4.4 12 3.3Z"/><path d="M9.2 11.7C9.9 12.4 10.5 13.1 11.1 13.8C12.3 12.2 13.6 10.8 15.0 9.6"/></svg><div class="sizes"><svg class="ic " width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.3C9.4 4.4 7.0 5.2 5.1 5.9C5.2 10.3 5.6 14.4 7.8 17.2C9.2 18.9 10.6 20.0 12 20.7C13.4 20.0 14.8 18.9 16.2 17.2C18.4 14.4 18.8 10.3 18.9 5.9C17.0 5.2 14.6 4.4 12 3.3Z"/><path d="M9.2 11.7C9.9 12.4 10.5 13.1 11.1 13.8C12.3 12.2 13.6 10.8 15.0 9.6"/></svg><svg class="ic " width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.3C9.4 4.4 7.0 5.2 5.1 5.9C5.2 10.3 5.6 14.4 7.8 17.2C9.2 18.9 10.6 20.0 12 20.7C13.4 20.0 14.8 18.9 16.2 17.2C18.4 14.4 18.8 10.3 18.9 5.9C17.0 5.2 14.6 4.4 12 3.3Z"/><path d="M9.2 11.7C9.9 12.4 10.5 13.1 11.1 13.8C12.3 12.2 13.6 10.8 15.0 9.6"/></svg><svg class="ic " width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.3C9.4 4.4 7.0 5.2 5.1 5.9C5.2 10.3 5.6 14.4 7.8 17.2C9.2 18.9 10.6 20.0 12 20.7C13.4 20.0 14.8 18.9 16.2 17.2C18.4 14.4 18.8 10.3 18.9 5.9C17.0 5.2 14.6 4.4 12 3.3Z"/><path d="M9.2 11.7C9.9 12.4 10.5 13.1 11.1 13.8C12.3 12.2 13.6 10.8 15.0 9.6"/></svg></div></div><b>安全</b><span class="cap">盾 + 对勾</span><code>shield</code></div><div class="cell"><div class="big"><svg class="ic " width="46" height="46" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.72 7.10Q12.00 6.46 14.57 7.10Q16.90 7.10 16.90 9.43Q17.54 12.00 16.90 14.32Q16.90 16.90 14.32 16.90Q12.00 17.54 9.50 16.90Q7.10 16.90 7.10 14.50Q6.46 12.00 7.10 9.72Q7.10 7.10 9.72 7.10Z"/><path d="M10.00 3.60Q9.60 4.55 10.00 5.50"/><path d="M14.00 3.60Q13.60 4.55 14.00 5.50"/><path d="M10.00 18.50Q9.60 19.45 10.00 20.40"/><path d="M14.00 18.50Q13.60 19.45 14.00 20.40"/><path d="M3.60 10.00Q4.55 10.40 5.50 10.00"/><path d="M3.60 14.00Q4.55 14.40 5.50 14.00"/><path d="M18.50 10.00Q19.45 10.40 20.40 10.00"/><path d="M18.50 14.00Q19.45 14.40 20.40 14.00"/></svg><div class="sizes"><svg class="ic " width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.72 7.10Q12.00 6.46 14.57 7.10Q16.90 7.10 16.90 9.43Q17.54 12.00 16.90 14.32Q16.90 16.90 14.32 16.90Q12.00 17.54 9.50 16.90Q7.10 16.90 7.10 14.50Q6.46 12.00 7.10 9.72Q7.10 7.10 9.72 7.10Z"/><path d="M10.00 3.60Q9.60 4.55 10.00 5.50"/><path d="M14.00 3.60Q13.60 4.55 14.00 5.50"/><path d="M10.00 18.50Q9.60 19.45 10.00 20.40"/><path d="M14.00 18.50Q13.60 19.45 14.00 20.40"/><path d="M3.60 10.00Q4.55 10.40 5.50 10.00"/><path d="M3.60 14.00Q4.55 14.40 5.50 14.00"/><path d="M18.50 10.00Q19.45 10.40 20.40 10.00"/><path d="M18.50 14.00Q19.45 14.40 20.40 14.00"/></svg><svg class="ic " width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.72 7.10Q12.00 6.46 14.57 7.10Q16.90 7.10 16.90 9.43Q17.54 12.00 16.90 14.32Q16.90 16.90 14.32 16.90Q12.00 17.54 9.50 16.90Q7.10 16.90 7.10 14.50Q6.46 12.00 7.10 9.72Q7.10 7.10 9.72 7.10Z"/><path d="M10.00 3.60Q9.60 4.55 10.00 5.50"/><path d="M14.00 3.60Q13.60 4.55 14.00 5.50"/><path d="M10.00 18.50Q9.60 19.45 10.00 20.40"/><path d="M14.00 18.50Q13.60 19.45 14.00 20.40"/><path d="M3.60 10.00Q4.55 10.40 5.50 10.00"/><path d="M3.60 14.00Q4.55 14.40 5.50 14.00"/><path d="M18.50 10.00Q19.45 10.40 20.40 10.00"/><path d="M18.50 14.00Q19.45 14.40 20.40 14.00"/></svg><svg class="ic " width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.72 7.10Q12.00 6.46 14.57 7.10Q16.90 7.10 16.90 9.43Q17.54 12.00 16.90 14.32Q16.90 16.90 14.32 16.90Q12.00 17.54 9.50 16.90Q7.10 16.90 7.10 14.50Q6.46 12.00 7.10 9.72Q7.10 7.10 9.72 7.10Z"/><path d="M10.00 3.60Q9.60 4.55 10.00 5.50"/><path d="M14.00 3.60Q13.60 4.55 14.00 5.50"/><path d="M10.00 18.50Q9.60 19.45 10.00 20.40"/><path d="M14.00 18.50Q13.60 19.45 14.00 20.40"/><path d="M3.60 10.00Q4.55 10.40 5.50 10.00"/><path d="M3.60 14.00Q4.55 14.40 5.50 14.00"/><path d="M18.50 10.00Q19.45 10.40 20.40 10.00"/><path d="M18.50 14.00Q19.45 14.40 20.40 14.00"/></svg></div></div><b>算力</b><span class="cap">芯片 + 八脚</span><code>cpu</code></div><div class="cell"><div class="big"><svg class="ic " width="46" height="46" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.7 6.5C4.7 4.9 8.0 3.6 12 3.6C16 3.6 19.3 4.9 19.3 6.5C19.3 8.1 16 9.4 12 9.4C8 9.4 4.7 8.1 4.7 6.5Z"/><path d="M4.7 6.6C4.7 8.1 4.7 16.3 4.7 17.7C4.7 19.3 8 20.6 12 20.6C16 20.6 19.3 19.3 19.3 17.7C19.3 16.2 19.3 8.1 19.3 6.6"/><path d="M4.7 12.0C4.7 13.6 8 14.9 12 14.9C16 14.9 19.3 13.6 19.3 12.0"/></svg><div class="sizes"><svg class="ic " width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.7 6.5C4.7 4.9 8.0 3.6 12 3.6C16 3.6 19.3 4.9 19.3 6.5C19.3 8.1 16 9.4 12 9.4C8 9.4 4.7 8.1 4.7 6.5Z"/><path d="M4.7 6.6C4.7 8.1 4.7 16.3 4.7 17.7C4.7 19.3 8 20.6 12 20.6C16 20.6 19.3 19.3 19.3 17.7C19.3 16.2 19.3 8.1 19.3 6.6"/><path d="M4.7 12.0C4.7 13.6 8 14.9 12 14.9C16 14.9 19.3 13.6 19.3 12.0"/></svg><svg class="ic " width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.7 6.5C4.7 4.9 8.0 3.6 12 3.6C16 3.6 19.3 4.9 19.3 6.5C19.3 8.1 16 9.4 12 9.4C8 9.4 4.7 8.1 4.7 6.5Z"/><path d="M4.7 6.6C4.7 8.1 4.7 16.3 4.7 17.7C4.7 19.3 8 20.6 12 20.6C16 20.6 19.3 19.3 19.3 17.7C19.3 16.2 19.3 8.1 19.3 6.6"/><path d="M4.7 12.0C4.7 13.6 8 14.9 12 14.9C16 14.9 19.3 13.6 19.3 12.0"/></svg><svg class="ic " width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.7 6.5C4.7 4.9 8.0 3.6 12 3.6C16 3.6 19.3 4.9 19.3 6.5C19.3 8.1 16 9.4 12 9.4C8 9.4 4.7 8.1 4.7 6.5Z"/><path d="M4.7 6.6C4.7 8.1 4.7 16.3 4.7 17.7C4.7 19.3 8 20.6 12 20.6C16 20.6 19.3 19.3 19.3 17.7C19.3 16.2 19.3 8.1 19.3 6.6"/><path d="M4.7 12.0C4.7 13.6 8 14.9 12 14.9C16 14.9 19.3 13.6 19.3 12.0"/></svg></div></div><b>磁盘</b><span class="cap">手绘圆柱</span><code>disk</code></div><div class="cell"><div class="big"><svg class="ic " width="46" height="46" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.46 4.60Q12.00 3.96 17.92 4.60Q20.80 4.60 20.80 7.48Q21.44 12.00 20.80 16.21Q20.80 19.40 17.61 19.40Q12.00 20.04 6.18 19.40Q3.20 19.40 3.20 16.42Q2.56 12.00 3.20 7.86Q3.20 4.60 6.46 4.60Z"/><path d="M7.4 10.1C8.2 10.9 9.0 11.6 9.7 12.3C8.9 13.1 8.1 13.9 7.3 14.6"/><path d="M12.60 15.00Q14.60 15.50 16.60 15.00"/></svg><div class="sizes"><svg class="ic " width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.46 4.60Q12.00 3.96 17.92 4.60Q20.80 4.60 20.80 7.48Q21.44 12.00 20.80 16.21Q20.80 19.40 17.61 19.40Q12.00 20.04 6.18 19.40Q3.20 19.40 3.20 16.42Q2.56 12.00 3.20 7.86Q3.20 4.60 6.46 4.60Z"/><path d="M7.4 10.1C8.2 10.9 9.0 11.6 9.7 12.3C8.9 13.1 8.1 13.9 7.3 14.6"/><path d="M12.60 15.00Q14.60 15.50 16.60 15.00"/></svg><svg class="ic " width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.46 4.60Q12.00 3.96 17.92 4.60Q20.80 4.60 20.80 7.48Q21.44 12.00 20.80 16.21Q20.80 19.40 17.61 19.40Q12.00 20.04 6.18 19.40Q3.20 19.40 3.20 16.42Q2.56 12.00 3.20 7.86Q3.20 4.60 6.46 4.60Z"/><path d="M7.4 10.1C8.2 10.9 9.0 11.6 9.7 12.3C8.9 13.1 8.1 13.9 7.3 14.6"/><path d="M12.60 15.00Q14.60 15.50 16.60 15.00"/></svg><svg class="ic " width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.46 4.60Q12.00 3.96 17.92 4.60Q20.80 4.60 20.80 7.48Q21.44 12.00 20.80 16.21Q20.80 19.40 17.61 19.40Q12.00 20.04 6.18 19.40Q3.20 19.40 3.20 16.42Q2.56 12.00 3.20 7.86Q3.20 4.60 6.46 4.60Z"/><path d="M7.4 10.1C8.2 10.9 9.0 11.6 9.7 12.3C8.9 13.1 8.1 13.9 7.3 14.6"/><path d="M12.60 15.00Q14.60 15.50 16.60 15.00"/></svg></div></div><b>终端</b><span class="cap">窗口 + 提示符</span><code>terminal</code></div><div class="cell"><div class="big"><svg class="ic " width="46" height="46" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.20 4.00A2.32 2.08 0 1 1 6.20 8.40A2.08 2.32 0 1 1 6.20 4.04"/><path d="M6.20 15.70A2.32 2.08 0 1 1 6.20 20.10A2.08 2.32 0 1 1 6.20 15.74"/><path d="M17.90 9.80A2.32 2.08 0 1 1 17.90 14.20A2.08 2.32 0 1 1 17.90 9.84"/><path d="M6.20 8.50Q5.60 12.05 6.20 15.60"/><path d="M8.4 6.25C11.2 6.3 13.0 7.0 14.4 8.5C15.6 9.7 15.75 10.7 15.75 11.2"/></svg><div class="sizes"><svg class="ic " width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.20 4.00A2.32 2.08 0 1 1 6.20 8.40A2.08 2.32 0 1 1 6.20 4.04"/><path d="M6.20 15.70A2.32 2.08 0 1 1 6.20 20.10A2.08 2.32 0 1 1 6.20 15.74"/><path d="M17.90 9.80A2.32 2.08 0 1 1 17.90 14.20A2.08 2.32 0 1 1 17.90 9.84"/><path d="M6.20 8.50Q5.60 12.05 6.20 15.60"/><path d="M8.4 6.25C11.2 6.3 13.0 7.0 14.4 8.5C15.6 9.7 15.75 10.7 15.75 11.2"/></svg><svg class="ic " width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.20 4.00A2.32 2.08 0 1 1 6.20 8.40A2.08 2.32 0 1 1 6.20 4.04"/><path d="M6.20 15.70A2.32 2.08 0 1 1 6.20 20.10A2.08 2.32 0 1 1 6.20 15.74"/><path d="M17.90 9.80A2.32 2.08 0 1 1 17.90 14.20A2.08 2.32 0 1 1 17.90 9.84"/><path d="M6.20 8.50Q5.60 12.05 6.20 15.60"/><path d="M8.4 6.25C11.2 6.3 13.0 7.0 14.4 8.5C15.6 9.7 15.75 10.7 15.75 11.2"/></svg><svg class="ic " width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.20 4.00A2.32 2.08 0 1 1 6.20 8.40A2.08 2.32 0 1 1 6.20 4.04"/><path d="M6.20 15.70A2.32 2.08 0 1 1 6.20 20.10A2.08 2.32 0 1 1 6.20 15.74"/><path d="M17.90 9.80A2.32 2.08 0 1 1 17.90 14.20A2.08 2.32 0 1 1 17.90 9.84"/><path d="M6.20 8.50Q5.60 12.05 6.20 15.60"/><path d="M8.4 6.25C11.2 6.3 13.0 7.0 14.4 8.5C15.6 9.7 15.75 10.7 15.75 11.2"/></svg></div></div><b>版本库</b><span class="cap">三节点分支</span><code>git</code></div><div class="cell"><div class="big"><svg class="ic " width="46" height="46" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.14 10.40Q12.00 9.76 16.20 10.40Q18.90 10.40 18.90 13.10Q19.54 15.20 18.90 17.01Q18.90 20.00 15.91 20.00Q12.00 20.64 7.88 20.00Q5.10 20.00 5.10 17.22Q4.46 15.20 5.10 13.45Q5.10 10.40 8.14 10.40Z"/><path d="M8.4 10.3C8.4 8.3 8.4 6.6 10.0 5.5C11.4 4.6 12.9 4.7 14.1 5.6C15.5 6.7 15.6 8.4 15.6 10.2"/></svg><div class="sizes"><svg class="ic " width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.14 10.40Q12.00 9.76 16.20 10.40Q18.90 10.40 18.90 13.10Q19.54 15.20 18.90 17.01Q18.90 20.00 15.91 20.00Q12.00 20.64 7.88 20.00Q5.10 20.00 5.10 17.22Q4.46 15.20 5.10 13.45Q5.10 10.40 8.14 10.40Z"/><path d="M8.4 10.3C8.4 8.3 8.4 6.6 10.0 5.5C11.4 4.6 12.9 4.7 14.1 5.6C15.5 6.7 15.6 8.4 15.6 10.2"/></svg><svg class="ic " width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.14 10.40Q12.00 9.76 16.20 10.40Q18.90 10.40 18.90 13.10Q19.54 15.20 18.90 17.01Q18.90 20.00 15.91 20.00Q12.00 20.64 7.88 20.00Q5.10 20.00 5.10 17.22Q4.46 15.20 5.10 13.45Q5.10 10.40 8.14 10.40Z"/><path d="M8.4 10.3C8.4 8.3 8.4 6.6 10.0 5.5C11.4 4.6 12.9 4.7 14.1 5.6C15.5 6.7 15.6 8.4 15.6 10.2"/></svg><svg class="ic " width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.14 10.40Q12.00 9.76 16.20 10.40Q18.90 10.40 18.90 13.10Q19.54 15.20 18.90 17.01Q18.90 20.00 15.91 20.00Q12.00 20.64 7.88 20.00Q5.10 20.00 5.10 17.22Q4.46 15.20 5.10 13.45Q5.10 10.40 8.14 10.40Z"/><path d="M8.4 10.3C8.4 8.3 8.4 6.6 10.0 5.5C11.4 4.6 12.9 4.7 14.1 5.6C15.5 6.7 15.6 8.4 15.6 10.2"/></svg></div></div><b>锁定</b><span class="cap">锁体 + 锁梁</span><code>lock</code></div><div class="cell"><div class="big"><svg class="ic " width="46" height="46" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.4 6.5Q9.2 9.3 12 12.1Q14.8 14.9 17.6 17.7"/><path d="M17.6 6.4Q14.8 9.2 12 12Q9.2 14.8 6.4 17.6"/></svg><div class="sizes"><svg class="ic " width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.4 6.5Q9.2 9.3 12 12.1Q14.8 14.9 17.6 17.7"/><path d="M17.6 6.4Q14.8 9.2 12 12Q9.2 14.8 6.4 17.6"/></svg><svg class="ic " width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.0" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.4 6.5Q9.2 9.3 12 12.1Q14.8 14.9 17.6 17.7"/><path d="M17.6 6.4Q14.8 9.2 12 12Q9.2 14.8 6.4 17.6"/></svg><svg class="ic " width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.4 6.5Q9.2 9.3 12 12.1Q14.8 14.9 17.6 17.7"/><path d="M17.6 6.4Q14.8 9.2 12 12Q9.2 14.8 6.4 17.6"/></svg></div></div><b>失败</b><span class="cap">交叉两笔</span><code>x</code></div>
+</div>
+
+<div class="note">
+  <div><b>01</b><p><strong>描边随尺寸走</strong>≥17px 用 1.7；14–16px 用 2.0；≤12px 用 2.3，保证 10px 下不糊。</p></div>
+  <div><b>02</b><p><strong>不对称是刻意的</strong>四角半径 0.93–1.05 倍互相错开，边线中段外弓 0.3px，机械对齐一眼可辨。</p></div>
+  <div><b>03</b><p><strong>轮廓即语义</strong>火箭直立、钟口带弓、齿轮换成滑轨——不复用系统符号的既有剪影。</p></div>
+</div>
+</div>
+  </div>
+  <div data-canvas-bottom-safe-area="40" style="height:40px;margin-top:920px;"></div>
+</main>
+</body>
+</html>

@@ -4,37 +4,7 @@ import os
 
 OUT = os.path.dirname(os.path.abspath(__file__))
 
-ICONS = {
-    "grid": '<rect x="3" y="3" width="7.5" height="7.5" rx="2.2"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="2.2"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="2.2"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="2.2"/>',
-    "server": '<rect x="2.5" y="3.5" width="19" height="7" rx="2.4"/><rect x="2.5" y="13.5" width="19" height="7" rx="2.4"/><path d="M6.4 7h.01M6.4 17h.01"/>',
-    "topology": '<circle cx="5.2" cy="6" r="2.4"/><circle cx="18.8" cy="6" r="2.4"/><circle cx="12" cy="18" r="2.4"/><path d="M7.6 6h8.8M6.4 8.2l4.4 7.5M17.6 8.2l-4.4 7.5"/>',
-    "pool": '<path d="M12 3.2 3.2 7.6 12 12l8.8-4.4L12 3.2Z"/><path d="m3.2 12.4 8.8 4.4 8.8-4.4"/><path d="m3.2 16.9 8.8 4.4 8.8-4.4"/>',
-    "logs": '<path d="M14 3.2H7.2A2.2 2.2 0 0 0 5 5.4v13.2a2.2 2.2 0 0 0 2.2 2.2h9.6a2.2 2.2 0 0 0 2.2-2.2V8l-5-4.8Z"/><path d="M13.8 3.4v4.8h5.2M8.8 13h6.4M8.8 16.8h4"/>',
-    "rocket": '<path d="M13.6 3.6c3.4-.2 6.2.9 6.8 1.5.6.6 1.7 3.4 1.5 6.8-2.6 4.4-6.7 6.6-9.7 7.3l-3.4-3.4c.7-3 2.9-7.1 4.8-8.9"/><path d="M14.4 9.6a1.4 1.4 0 1 0 0-2.8 1.4 1.4 0 0 0 0 2.8Z"/><path d="M8.8 12.6 5 16.4M7.4 16.6l-.9 3.2 3.2-.9"/>',
-    "deploy": '<path d="M6.5 17.5a4.2 4.2 0 0 1-.6-8.4 6 6 0 0 1 11.6-1.2 3.9 3.9 0 0 1 .9 7.7"/><path d="M12 20.5V11.8M8.8 14.6 12 11.4l3.2 3.2"/>',
-    "bell": '<path d="M18 15.4V10a6 6 0 1 0-12 0v5.4L4.4 18h15.2L18 15.4Z"/><path d="M9.8 20.6a2.4 2.4 0 0 0 4.4 0"/>',
-    "settings": '<path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2.2"/><circle cx="8" cy="17" r="2.2"/>',
-    "search": '<circle cx="11" cy="11" r="6.4"/><path d="m16 16 4.2 4.2"/>',
-    "refresh": '<path d="M20 12a8 8 0 1 1-2.6-5.9"/><path d="M20.2 4.2v4.4h-4.4"/>',
-    "plus": '<path d="M12 5.5v13M5.5 12h13"/>',
-    "more": '<circle cx="6" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="18" cy="12" r="1.2"/>',
-    "chevron": '<path d="m9 6 6 6-6 6"/>',
-    "check": '<path d="m5 12.6 4.4 4.4L19 7.4"/>',
-    "clock": '<circle cx="12" cy="12" r="8.2"/><path d="M12 7.6V12l3 1.9"/>',
-    "play": '<path d="M8 5.4v13.2L19 12 8 5.4Z"/>',
-    "shield": '<path d="M12 3.2 5 6v5.6c0 4.2 2.9 7.6 7 9.2 4.1-1.6 7-5 7-9.2V6l-7-2.8Z"/><path d="m9.2 11.8 2 2 3.6-3.8"/>',
-    "cpu": '<rect x="7" y="7" width="10" height="10" rx="2.4"/><path d="M10 3.5v2M14 3.5v2M10 18.5v2M14 18.5v2M3.5 10h2M3.5 14h2M18.5 10h2M18.5 14h2"/>',
-    "disk": '<ellipse cx="12" cy="6.4" rx="7.4" ry="2.9"/><path d="M4.6 6.4v11.2c0 1.6 3.3 2.9 7.4 2.9s7.4-1.3 7.4-2.9V6.4"/><path d="M4.6 12c0 1.6 3.3 2.9 7.4 2.9s7.4-1.3 7.4-2.9"/>',
-    "terminal": '<rect x="3" y="4.5" width="18" height="15" rx="3"/><path d="m7.5 10 2.5 2.4-2.5 2.4M12.8 15h4"/>',
-    "git": '<circle cx="6" cy="6" r="2.2"/><circle cx="6" cy="18" r="2.2"/><circle cx="18" cy="12" r="2.2"/><path d="M6 8.2v7.6M8.2 6h5.6a4 4 0 0 1 4 4v.2"/>',
-    "lock": '<rect x="5" y="10.5" width="14" height="9.5" rx="2.8"/><path d="M8.4 10.5V8a3.6 3.6 0 0 1 7.2 0v2.5"/>',
-    "x": '<path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/>',
-}
-
-def icon(name, size=16, cls=""):
-    return (f'<svg class="ic {cls}" width="{size}" height="{size}" viewBox="0 0 24 24" fill="none" '
-            f'stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" '
-            f'aria-hidden="true">{ICONS[name]}</svg>')
+from icons_hand import ICONS, icon  # noqa: E402  手绘图标库（不经系统符号）
 
 CSS = r"""
 :root{
@@ -305,7 +275,7 @@ main[data-canvas-root]{position:relative;overflow:hidden}
   font-family:var(--mono);font-size:9.5px;line-height:1.62;color:rgba(226,235,255,.6)}
 .termp .p{color:#64D2FF}.termp .e{color:#FF8A82}.termp .o{color:#7BE8A5}.termp .d{color:rgba(226,235,255,.32)}
 .ring{width:66px;height:66px;border-radius:50%;display:grid;place-items:center;position:relative;
-  background:conic-gradient(var(--c) calc(var(--p) * 1%), rgba(255,255,255,.10) 0)}
+  background:conic-gradient(from -90deg, var(--c) calc(var(--p) * 1%), rgba(255,255,255,.10) 0)}
 .ring::after{content:"";position:absolute;inset:5px;border-radius:50%;background:rgba(11,15,30,.92);
   box-shadow:inset 0 0 0 1px rgba(255,255,255,.06)}
 .ring b{position:relative;z-index:2;font-size:13px;font-weight:650;font-variant-numeric:tabular-nums}
@@ -760,15 +730,15 @@ DEPLOY_BODY = r"""
     <div class="rh"><h3>目标健康</h3><span class="t10 faint">12:16 采集</span></div>
     <div class="row" style="justify-content:space-between;padding:2px 2px 0">
       <div class="col" style="align-items:center;gap:7px">
-        <div class="ring" style="--c:linear-gradient(180deg,#64D2FF,#0A84FF);--p:11"><b>11<i>%</i></b></div>
+        <div class="ring" style="--c:#64D2FF;--p:11"><b>11<i>%</i></b></div>
         <span class="t10 faint">磁盘</span>
       </div>
       <div class="col" style="align-items:center;gap:7px">
-        <div class="ring" style="--c:linear-gradient(180deg,#7BF0A3,#30D158);--p:42"><b>42<i>%</i></b></div>
+        <div class="ring" style="--c:#30D158;--p:42"><b>42<i>%</i></b></div>
         <span class="t10 faint">内存</span>
       </div>
       <div class="col" style="align-items:center;gap:7px">
-        <div class="ring" style="--c:linear-gradient(180deg,#FFD37A,#FF9F0A);--p:23"><b>23<i>%</i></b></div>
+        <div class="ring" style="--c:#FF9F0A;--p:23"><b>23<i>%</i></b></div>
         <span class="t10 faint">CPU</span>
       </div>
     </div>
