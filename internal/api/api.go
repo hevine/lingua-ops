@@ -54,6 +54,10 @@ func (a *API) Routes() http.Handler {
 	mux.HandleFunc("GET /api/releases", a.listReleases)
 	mux.HandleFunc("POST /api/releases", a.createRelease)
 	mux.HandleFunc("POST /api/releases/{id}/rollback", a.rollback)
+	mux.HandleFunc("GET /api/deploy/targets", a.deployTargets)
+	mux.HandleFunc("GET /api/deploy/jobs", a.deployJobs)
+	mux.HandleFunc("GET /api/deploy/jobs/{id}", a.deployJob)
+	mux.HandleFunc("POST /api/deploy/run", a.runDeploy)
 	mux.HandleFunc("GET /api/stream", a.hub.Serve)
 	mux.HandleFunc("GET /api/meta", a.meta)
 

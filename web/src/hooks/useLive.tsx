@@ -2,7 +2,7 @@ import React, {
   createContext, useCallback, useContext, useEffect, useMemo, useRef, useState,
 } from 'react'
 import { api, ApiError, streamUrl } from '../api/client'
-import type { EventItem, Overview, Release, Runtime, ServiceView, Tick } from '../api/types'
+import type { DeployJob, EventItem, Overview, Release, Runtime, ServiceView, Tick } from '../api/types'
 
 interface Toast {
   id: number
@@ -21,6 +21,7 @@ interface LiveState {
   cpuHistory: Record<string, number[]>
   memHistory: Record<string, number[]>
   liveReleases: Record<string, Release>
+  liveDeploys: Record<string, DeployJob>
   toasts: Toast[]
   pushToast: (text: string, kind?: Toast['kind']) => void
   refresh: () => Promise<void>
@@ -41,6 +42,7 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
   const [cpuHistory, setCpuHistory] = useState<Record<string, number[]>>({})
   const [memHistory, setMemHistory] = useState<Record<string, number[]>>({})
   const [liveReleases, setLiveReleases] = useState<Record<string, Release>>({})
+  const [liveDeploys, setLiveDeploys] = useState<Record<string, DeployJob>>({})
   const [toasts, setToasts] = useState<Toast[]>([])
   const toastSeq = useRef(0)
 
@@ -128,6 +130,11 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
         setLiveReleases((prev) => ({ ...prev, [r.id]: r }))
       })
 
+      source.addEventListener('deploy', (evt) => {
+        const j = unwrap<DeployJob>(evt as unknown as { data: string })
+        setLiveDeploys((prev) => ({ ...prev, [j.id]: j }))
+      })
+
       source.addEventListener('error', () => {
         setConnected(false)
         source?.close()
@@ -147,8 +154,8 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
 
   const value = useMemo<LiveState>(() => ({
     services, overview, events, connected, loading, error, lastTickAt,
-    cpuHistory, memHistory, liveReleases, toasts, pushToast, refresh: load, serviceById,
-  }), [services, overview, events, connected, loading, error, lastTickAt, cpuHistory, memHistory, liveReleases, toasts, pushToast, load, serviceById])
+    cpuHistory, memHistory, liveReleases, liveDeploys, toasts, pushToast, refresh: load, serviceById,
+  }), [services, overview, events, connected, loading, error, lastTickAt, cpuHistory, memHistory, liveReleases, liveDeploys, toasts, pushToast, load, serviceById])
 
   return <LiveContext.Provider value={value}>{children}</LiveContext.Provider>
 }

@@ -162,6 +162,53 @@ demo 数据的两条硬约束，改代码时别破坏：
 阶段耗时被压缩到秒级，便于演示与联调；接真实 CI 时可把 `internal/core/release.go` 的 `runPipeline`
 换成调用流水线 API（结构已按"步骤 + 状态 + 耗时"抽象好）。
 
+## 6.1 一键上线（远程部署到阿里云 ECS）
+
+「发布流水」是沙箱内的交付状态机演示；「一键上线」是**真实远程部署**，两者互不干扰。前者继续用 `internal/core/release.go` 的模拟流水线，后者走独立的 `internal/deploy` 执行器与 `/api/deploy/*` 端点，但共用同一套 SSE 通道、事件审计和状态抽象。
+
+### 配置
+
+```bash
+cp config/deploy-targets.example.json config/deploy-targets.json
+# 填写 host / appDir / repoUrl / sources；私钥路径写进 .env，不写进 JSON
+```
+
+```dotenv
+APP_DEPLOY_TARGETS=./config/deploy-targets.json
+APP_DEPLOY_SSH_KEY=/Users/you/.ssh/aliyun-hk.pem   # 必须 chmod 600
+APP_DEPLOY_TIMEOUT=10m
+APP_DEPLOY_DRY_RUN=true                            # 首次接入口先演练
+```
+
+目标清单在 `config/deploy-targets.json`，可纳入 Git 评审；**密钥内容永不入库、也不下发前端**，只有路径经 `ValidateTarget` 校验后进入命令。
+
+### 四件套与阶段
+
+每个目标可独立勾选 `code / sdk / data / env`（请求留空则继承目标默认配置）。执行器按此顺序推进，每一步的状态、真实命令输出和耗时都会持久化到 `data/deploy-jobs.json` 并经 SSE 推送：
+
+| 阶段 | 做什么 | 固化的坑位 |
+|---|---|---|
+| preflight | SSH 连通、私钥权限、Node ≥ 24、磁盘 | 私钥权限过宽直接拒绝 |
+| sdk | rsync 三个 SDK → 远端 `npm ci && npm run build` | 校验 `dist/*.cjs` 存在（dist 不入库） |
+| code | `git clone/pull`，无 repoUrl 时 rsync + `git init` | 排除 node_modules / .data / dist |
+| env | scp `.env` → `chmod 600` | 不回显任何配置内容 |
+| data | `sqlite3 .backup` → rsync 数据目录 → scp 快照 | 不直接拷 app.db（WAL 未落盘）；chown 给 appUser |
+| bootstrap | 全量调 `bootstrap-aliyun-hk.sh`，只代码调 `deploy.sh` | 复用仓库脚本，不复制一份逻辑 |
+| verify | `curl /api/ready` | 失败即终止并保留前序输出 |
+
+执行器只调系统 `ssh`/`scp`/`rsync`/`sqlite3`，**零第三方 Go 依赖**；所有目标字段经正则白名单校验后才进入 `exec.Command` 参数数组，不经 shell 拼接。同一目标同时只允许一个进行中的任务。
+
+### 端点
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/deploy/targets` | 目标列表 + 当前是否演练模式 |
+| GET | `/api/deploy/jobs?limit=40` | 上线记录（含活跃数） |
+| GET | `/api/deploy/jobs/{id}` | 单条记录详情 |
+| POST | `/api/deploy/run` | `{targetId, scope, version?, author?, note?}`，202 返回排队中的任务 |
+
+界面入口：侧栏「一键上线」。首次上线全选四件套，日常更新只勾「代码」；改配置后先开 `APP_DEPLOY_DRY_RUN=true` 演练一次，确认命令序列再关掉。完整部署前置条件与服务器设置见 `../waiyu-baodian/docs/阿里云香港ECS全量部署教学.md`。
+
 ## 7. 日志
 
 - 托管服务：stdout/stderr 被捕获到 `data/logs/<service>/<date>.log`；

@@ -122,6 +122,76 @@ export interface Release {
   steps: ReleaseStep[]
 }
 
+// ---- 一键上线 ----
+export interface DeployScope {
+  code: boolean
+  sdk: boolean
+  data: boolean
+  env: boolean
+}
+
+export interface DeploySources {
+  repoDir: string
+  sdkRoot: string
+  dataDir: string
+  envFile: string
+}
+
+export interface DeployTarget {
+  id: string
+  name: string
+  description?: string
+  host: string
+  user: string
+  appUser: string
+  port: number
+  appDir: string
+  repoUrl?: string
+  branch?: string
+  domain?: string
+  email?: string
+  enableTls: boolean
+  scope: DeployScope
+  sources: DeploySources
+  sshKey?: string
+}
+
+export interface DeployStep {
+  key: string
+  label: string
+  status: 'pending' | 'running' | 'success' | 'failed' | 'skipped'
+  detail?: string
+  output?: string
+  startedAt?: string
+  finishedAt?: string
+  durationMs: number
+}
+
+export interface DeployJob {
+  id: string
+  targetId: string
+  targetName: string
+  version: string
+  scope: DeployScope
+  dryRun?: boolean
+  status: string
+  author: string
+  note?: string
+  steps: DeployStep[]
+  startedAt: string
+  finishedAt?: string
+}
+
+export interface DeployTargetsResponse {
+  targets: DeployTarget[]
+  dryRun: boolean
+}
+
+export interface DeployJobsResponse {
+  jobs: DeployJob[]
+  active: number
+}
+
 export interface Counts {
   total: number
   running: number

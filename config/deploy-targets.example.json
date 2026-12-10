@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "targets": [
+    {
+      "id": "aliyun-hk",
+      "name": "阿里云香港 ECS（试用至 2027-03-10）",
+      "description": "外语宝典生产环境。首次上线勾全四件套，日常更新只勾 code。",
+      "host": "替换为ECS公网IP",
+      "user": "root",
+      "port": 22,
+      "appDir": "/opt/waiyu-baodian",
+      "repoUrl": "https://github.com/hevine/language-study-full-stack.git",
+      "branch": "main",
+      "domain": "languhi.com",
+      "email": "bestfancy@126.com",
+      "enableTls": true,
+      "scope": {
+        "code": true,
+        "sdk": true,
+        "data": true,
+        "env": true
+      },
+      "sources": {
+        "repoDir": "../waiyu-baodian",
+        "sdkRoot": "..",
+        "dataDir": "../waiyu-baodian/.data",
+        "envFile": "../waiyu-baodian/.env"
+      }
+    }
+  ]
+}

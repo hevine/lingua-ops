@@ -27,6 +27,7 @@ type Store struct {
 	metrics  map[string]*ring
 	events   []domain.Event
 	releases map[string]domain.Release
+	deployJobs map[string]domain.DeployJob
 
 	persistMu   sync.Mutex
 	lastPersist map[string]time.Time
@@ -58,6 +59,7 @@ func New(cfg config.Config) (*Store, error) {
 		services:    map[string]domain.Service{},
 		metrics:     map[string]*ring{},
 		releases:    map[string]domain.Release{},
+		deployJobs:  map[string]domain.DeployJob{},
 		lastPersist: map[string]time.Time{},
 		logWriters:  map[string]*os.File{},
 	}
@@ -66,6 +68,9 @@ func New(cfg config.Config) (*Store, error) {
 		return nil, err
 	}
 	if err := s.loadReleases(); err != nil {
+		return nil, err
+	}
+	if err := s.loadDeployJobs(); err != nil {
 		return nil, err
 	}
 	s.loadEvents()

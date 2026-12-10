@@ -1,5 +1,6 @@
 import type {
-  Alert, BatchResult, DispatchResponse, EventItem, Graph, LogsResponse, Meta, Overview, PoolLine,
+  Alert, BatchResult, DeployJob, DeployJobsResponse, DeployScope, DeployTargetsResponse,
+  DispatchResponse, EventItem, Graph, LogsResponse, Meta, Overview, PoolLine,
   PoolPack, PoolProject, PoolProvider, PoolStats, PoolAuditRecord, PoolTestResult, PoolTrashEntry,
   Release, Sample, ServiceDetail, ServiceView,
 } from './types'
@@ -94,6 +95,12 @@ export const api = {
   createRelease: (body: { serviceId: string; version: string; env?: string; author?: string; note?: string }) =>
     request<Release>('/api/releases', { method: 'POST', body: JSON.stringify(body) }),
   rollback: (id: string) => request<Release>(`/api/releases/${id}/rollback`, { method: 'POST' }),
+  // ---- 一键上线 ----
+  deployTargets: () => request<DeployTargetsResponse>('/api/deploy/targets'),
+  deployJobs: (limit = 40) => request<DeployJobsResponse>(`/api/deploy/jobs?limit=${limit}`),
+  deployJob: (id: string) => request<DeployJob>(`/api/deploy/jobs/${id}`),
+  runDeploy: (body: { targetId: string; scope: DeployScope; version?: string; author?: string; note?: string }) =>
+    request<DeployJob>('/api/deploy/run', { method: 'POST', body: JSON.stringify(body) }),
   action: (id: string, action: 'start' | 'stop' | 'restart') =>
     request<ServiceView>(`/api/services/${id}/${action}`, { method: 'POST' }),
   batch: (action: 'start-all' | 'stop-all') =>

@@ -38,6 +38,15 @@ type Config struct {
 	// PoolMasterKey seals model-pool API keys (AES-256-GCM). Empty → the pool
 	// module generates and keeps one at <DataDir>/pool/.masterkey (0600).
 	PoolMasterKey string
+	// DeployTargetsPath is the version-controlled list of remote ECS targets.
+	DeployTargetsPath string
+	// DeploySSHKey is the path to a private key used by the deploy runner. The
+	// key material is never read into config and never sent to the browser.
+	DeploySSHKey string
+	// DeployTimeout bounds a single remote command (scp of .data included).
+	DeployTimeout time.Duration
+	// DeployDryRun records commands without executing them. Used for rehearsal.
+	DeployDryRun bool
 }
 
 func Load() (Config, error) {
@@ -61,6 +70,10 @@ func Load() (Config, error) {
 		CadvisorMatch:    match,
 		CgroupRoot:       env("APP_CGROUP_ROOT", "/sys/fs/cgroup"),
 		PoolMasterKey:    env("APP_POOL_MASTER_KEY", ""),
+		DeployTargetsPath: env("APP_DEPLOY_TARGETS", "./config/deploy-targets.json"),
+		DeploySSHKey:      env("APP_DEPLOY_SSH_KEY", ""),
+		DeployTimeout:     envDuration("APP_DEPLOY_TIMEOUT", 10*time.Minute),
+		DeployDryRun:      envBool("APP_DEPLOY_DRY_RUN", false),
 	}
 
 	var problems []string
@@ -93,6 +106,17 @@ func Load() (Config, error) {
 	}
 	if cfg.LogRetentionDays < 1 {
 		problems = append(problems, "APP_LOG_RETENTION_DAYS 不得小于 1")
+	}
+	if cfg.DeployTimeout < 30*time.Second {
+		problems = append(problems, "APP_DEPLOY_TIMEOUT 不得小于 30s")
+	}
+	if cfg.DeployTargetsPath == "" {
+		problems = append(problems, "APP_DEPLOY_TARGETS 不能为空")
+	}
+	if cfg.DeploySSHKey != "" {
+		if abs, err := filepath.Abs(cfg.DeploySSHKey); err == nil {
+			cfg.DeploySSHKey = abs
+		}
 	}
 	if cfg.Env == "prod" && len(cfg.CORSOrigins) == 0 {
 		problems = append(problems, "生产环境必须显式配置 APP_CORS_ORIGINS")

@@ -14,6 +14,7 @@ import Services from './pages/Services'
 import TopologyPage from './pages/TopologyPage'
 import Logs from './pages/Logs'
 import Releases from './pages/Releases'
+import Deploy from './pages/Deploy'
 import Events from './pages/Events'
 import Settings from './pages/Settings'
 import Pool from './pages/Pool'
@@ -34,6 +35,7 @@ const NAV = [
   },
   { to: '/logs', label: '日志中心', icon: 'logs' },
   { to: '/releases', label: '发布流水', icon: 'releases' },
+  { to: '/deploy', label: '一键上线', icon: 'releases' },
   { to: '/events', label: '事件与告警', icon: 'events' },
   { to: '/settings', label: '平台设置', icon: 'settings' },
 ]
@@ -46,6 +48,7 @@ const TITLES: Record<string, { title: string; sub: string }> = {
   '/pool/usage': { title: '模型池 · 消耗分析', sub: '谁在消耗、用在哪里、烧的是哪类模型' },
   '/logs': { title: '日志中心', sub: '按服务与日期检索，支持级别与关键字过滤' },
   '/releases': { title: '发布流水', sub: '从构建到健康校验的完整交付轨迹' },
+  '/deploy': { title: '一键上线', sub: '代码 / SDK / 数据 / 配置四件套，经 SSH 推送到阿里云 ECS' },
   '/events': { title: '事件与告警', sub: '审计事件、异常规则与恢复记录' },
   '/settings': { title: '平台设置', sub: '数据目录、采集频率与访问控制' },
 }
@@ -190,6 +193,7 @@ export default function App() {
             } />
             <Route path="/logs" element={<Logs />} />
             <Route path="/releases" element={<Releases />} />
+            <Route path="/deploy" element={<Deploy />} />
             <Route path="/events" element={<Events />} />
             <Route path="/settings" element={<Settings />} />
           </Routes>
