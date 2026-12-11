@@ -60,8 +60,8 @@ func defaultPrices(now time.Time) []PriceEntry {
 		},
 		{
 			ID: "price-image-wan", Model: "wan2.7-image", Unit: "image",
-			PerUnit: 0.2, Currency: "CNY", EffectiveFrom: from, Placeholder: true,
-			Note: "千问 Essential：约 40 Credits/张 ≈ 0.20 元/张（待实測一张后按账单校准）",
+			PerUnit: 0.07, Currency: "CNY", EffectiveFrom: from, Placeholder: true,
+			Note: "千问 Essential：续费 79 元/月 ÷ 45,000 Credits × 40 Credits/张 ≈ 0.07 元/张（首月 39.5 元 ≈ 0.04；按量口径约 0.20）",
 		},
 		{
 			ID: "price-image-default", Model: "*", Unit: "image",
