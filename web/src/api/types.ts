@@ -454,6 +454,55 @@ export interface PoolStatsSummary {
   latency: { avgMs: number; p50Ms: number; p95Ms: number; maxMs: number; samples: number }
 }
 
+/** 价格表一行：token 用 in/out 每百万价，其它单位用 perUnit 单价 */
+export interface PoolPriceEntry {
+  id: string
+  model: string
+  providerId?: string
+  unit: string
+  inputPerM: number
+  outputPerM: number
+  perUnit: number
+  currency: string
+  effectiveFrom: string
+  /** 占位价（还没拿到官方报价）——页面必须标出来 */
+  placeholder: boolean
+  note?: string
+}
+
+/** 三列金额并列：等价成本（默认）/ 额度消耗 / 包外现金 */
+export interface CostTotals {
+  equivalentCost: number
+  cashOut: number
+  quotaTokens: number
+  quotaUnits: Record<string, number>
+  calls: number
+  unpricedCalls: number
+  placeholderCost: number
+}
+
+export interface LangutvCostReport {
+  project: string
+  aliases: string[]
+  days: number
+  groupBy: string
+  generatedAt: string
+  summary: CostTotals
+  rows: Array<CostTotals & { key: string; label: string }>
+  daysTrend: Array<{ date: string; equivalentCost: number; quotaTokens: number; calls: number }>
+  image: Array<{
+    model: string
+    used: number
+    capacity: number
+    remaining: number
+    dailyAvg: number
+    projectedStopDate: string
+  }>
+  prices: PoolPriceEntry[]
+  /** 「模型|单位」没有录入单价的，面板显示「待录入」，不计入合计 */
+  missingPrices: string[]
+}
+
 export interface PoolTrashEntry {
   kind: string
   id: string

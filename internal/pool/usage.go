@@ -38,6 +38,13 @@ type UsageRecord struct {
 	// Kind is the feature that burned the tokens (read/listen/grammar/…), so
 	// the panel can answer "which feature is expensive" next to "which project".
 	Kind string `json:"kind,omitempty"`
+	// Node is the pipeline node that produced the call (concept/script/
+	// storyboard/voice/video). It is coarser than Kind for LLM calls but stays
+	// the same across modalities, so 「哪个环节最贵」 can be answered in one axis.
+	Node string `json:"node,omitempty"`
+	// Lang is the target language (ja/ko/en). Korean scripts are consistently
+	// the most expensive per project; without this field that is a guess.
+	Lang string `json:"lang,omitempty"`
 	// Unit + Amount are the P5 reservation for non-token usage (char/second/
 	// minute/image/request). P4 only records them; deduction comes with the
 	// voice integration.

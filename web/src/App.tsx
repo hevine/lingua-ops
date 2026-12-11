@@ -20,6 +20,8 @@ import Pool from './pages/Pool'
 
 // 消耗分析页带着 ECharts，单独切包，首屏不背这部分体积
 const PoolUsage = React.lazy(() => import('./pages/PoolUsage'))
+// LanguTV 成本管理同样是图表页，独立切包
+const LangutvCost = React.lazy(() => import('./pages/LangutvCost'))
 
 interface NavItem {
   to: string
@@ -41,6 +43,7 @@ const NAV: NavItem[] = [
     ],
   },
   { to: '/logs', label: '日志中心', icon: 'logs' },
+  { to: '/cost/langutv', label: 'LanguTV 成本管理', icon: 'activity' },
   { to: '/releases', label: '发布流水', icon: 'releases' },
   { to: '/deploy', label: '一键上线', icon: 'deploy' },
   { to: '/events', label: '事件与告警', icon: 'events' },
@@ -54,6 +57,7 @@ const TITLES: Record<string, { title: string; sub: string }> = {
   '/pool': { title: '模型池', sub: '线路与资源包的唯一维护入口，各项目共用同一个池' },
   '/pool/usage': { title: '模型池 · 消耗分析', sub: '谁在消耗、用在哪里、烧的是哪类模型' },
   '/logs': { title: '日志中心', sub: '按服务与日期检索，支持级别与关键字过滤' },
+  '/cost/langutv': { title: 'LanguTV 成本管理', sub: '按节点 / 语种 / 模型拆开看钱花在哪，等价成本与额度消耗并列' },
   '/releases': { title: '发布流水', sub: '从构建到健康校验的完整交付轨迹 · 外语学习宝典' },
   '/deploy': { title: '一键上线', sub: '代码 / SDK / 数据 / 配置四件套，经 SSH 推送到阿里云 ECS' },
   '/events': { title: '事件与告警', sub: '审计事件、异常规则与恢复记录' },
@@ -256,6 +260,11 @@ export default function App() {
                   </React.Suspense>
                 } />
                 <Route path="/logs" element={<Logs />} />
+                <Route path="/cost/langutv" element={
+                  <React.Suspense fallback={<div className="page-stack"><div className="card" style={{ padding: 24, color: 'var(--ink3)' }}>正在加载成本面板…</div></div>}>
+                    <LangutvCost />
+                  </React.Suspense>
+                } />
                 <Route path="/releases" element={<Releases />} />
                 <Route path="/deploy" element={<Deploy />} />
                 <Route path="/events" element={<Events />} />

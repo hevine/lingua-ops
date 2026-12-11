@@ -229,6 +229,9 @@ type Module struct {
 
 	usage *usageLog
 	trash *trashStore
+	// prices 是成本面板的单价表（data/pool/prices.json），与线路/资源包分开落盘：
+	// 改价不需要碰池子状态，回滚也不会把线路一起动。
+	prices *priceStore
 }
 
 func New(cfg config.Config) (*Module, error) {
@@ -256,6 +259,11 @@ func New(cfg config.Config) (*Module, error) {
 		return nil, err
 	}
 	m.trash = trash
+	prices, err := newPriceStore(dir)
+	if err != nil {
+		return nil, err
+	}
+	m.prices = prices
 	return m, nil
 }
 

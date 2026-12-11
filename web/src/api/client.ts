@@ -2,6 +2,7 @@ import type {
   Alert, BatchResult, DeployJob, DeployJobsResponse, DeployScope, DeployTargetsResponse,
   DispatchResponse, EventItem, Graph, LogsResponse, Meta, Overview, PoolLine,
   PoolPack, PoolProject, PoolProvider, PoolStats, PoolAuditRecord, PoolTestResult, PoolTrashEntry,
+  PoolPriceEntry, LangutvCostReport,
   Release, Sample, ServiceDetail, ServiceView,
 } from './types'
 
@@ -145,6 +146,12 @@ export const api = {
     }),
   poolDeleteProject: (id: string) => request<{ deleted: boolean }>(`/api/pool/projects/${id}`, { method: 'DELETE' }),
   poolStats: (days = 14) => request<PoolStats>(`/api/pool/stats?days=${days}`),
+  // ---- LanguTV 成本管理（价格表 + 成本聚合） ----
+  poolPrices: () => request<{ prices: PoolPriceEntry[] }>('/api/pool/prices'),
+  poolSavePrices: (prices: PoolPriceEntry[]) =>
+    request<{ prices: PoolPriceEntry[] }>('/api/pool/prices', { method: 'PUT', body: JSON.stringify({ prices }) }),
+  poolCost: (days = 30, groupBy = 'node', project = 'langutv') =>
+    request<LangutvCostReport>(`/api/pool/cost?days=${days}&groupBy=${groupBy}&project=${encodeURIComponent(project)}`),
   // entries 可能是 null：Go 的 nil slice 会序列化成 null，调用方必须自己收敛成 []
   poolTrash: () => request<{ entries: PoolTrashEntry[] | null; readOnly: boolean }>('/api/pool/trash'),
   poolRestore: (kind: string, id: string) =>

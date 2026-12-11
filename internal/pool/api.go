@@ -71,6 +71,10 @@ func NewAPI(mod *Module, apiToken string, logger *slog.Logger) *API {
 	mux.HandleFunc("PATCH /api/pool/projects/{id}", a.write(a.admin(a.patchProject)))
 	mux.HandleFunc("DELETE /api/pool/projects/{id}", a.write(a.admin(a.deleteProject)))
 	mux.HandleFunc("GET /api/pool/stats", a.admin(a.stats))
+	// cost panel（【LanguTV 成本管理】）：价格表 + 成本聚合
+	mux.HandleFunc("GET /api/pool/prices", a.admin(a.listPrices))
+	mux.HandleFunc("PUT /api/pool/prices", a.write(a.admin(a.replacePrices)))
+	mux.HandleFunc("GET /api/pool/cost", a.admin(a.cost))
 	// sandbox guardrails
 	mux.HandleFunc("GET /api/pool/trash", a.admin(a.listTrash))
 	mux.HandleFunc("POST /api/pool/trash/{kind}/{id}/restore", a.write(a.admin(a.restoreAsset)))
@@ -218,6 +222,9 @@ type usageRequest struct {
 	// LeaseID ties this report back to the dispatch snapshot that produced the call.
 	LeaseID string `json:"leaseId,omitempty"`
 	Kind    string `json:"kind"`
+	// Node / Lang: 成本归因（哪个节点、哪个语种），缺省不影响记账
+	Node string `json:"node"`
+	Lang string `json:"lang"`
 	// Unit + Amount: P5 reservation for non-token usage; recorded, not deducted.
 	Unit   string `json:"unit"`
 	Amount int64  `json:"amount"`
@@ -241,6 +248,7 @@ func (a *API) usage(w http.ResponseWriter, r *http.Request) {
 		Ts: time.Now(), Project: project.ID, ProviderID: req.ProviderID, Model: req.Model,
 		KeyID: req.KeyID, PromptTokens: req.PromptTokens, CompletionTokens: req.CompletionTokens,
 		LatencyMs: req.LatencyMs, OK: req.OK, LeaseID: req.LeaseID, Kind: strings.TrimSpace(req.Kind),
+		Node: strings.TrimSpace(req.Node), Lang: strings.TrimSpace(req.Lang),
 		Unit: strings.TrimSpace(req.Unit), Amount: req.Amount, Sandbox: project.Sandbox,
 	}
 	if err := a.mod.RecordUsage(record); err != nil {
@@ -622,6 +630,38 @@ func (a *API) deleteProject(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) stats(w http.ResponseWriter, r *http.Request) {
 	httpx.OK(w, a.mod.StatsDetailed(httpx.ParseIntParam(r, "days", 14)))
+}
+
+// ---- cost panel --------------------------------------------------------------
+
+func (a *API) listPrices(w http.ResponseWriter, r *http.Request) {
+	httpx.OK(w, map[string]any{"prices": a.mod.ListPrices()})
+}
+
+// replacePrices 整表替换：半张价格表比拒绝更危险（会静默算出错的成本）。
+func (a *API) replacePrices(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Prices []PriceEntry `json:"prices"`
+	}
+	if err := decodeBody(r, &body); err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	if err := a.mod.ReplacePrices(body.Prices); err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	httpx.OK(w, map[string]any{"prices": a.mod.ListPrices()})
+}
+
+// cost: GET /api/pool/cost?project=langutv&days=30&groupBy=node|lang|model|modality
+func (a *API) cost(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query()
+	httpx.OK(w, a.mod.CostReport(CostQuery{
+		Project: query.Get("project"),
+		Days:    httpx.ParseIntParam(r, "days", 30),
+		GroupBy: query.Get("groupBy"),
+	}))
 }
 
 func (a *API) listTrash(w http.ResponseWriter, r *http.Request) {
