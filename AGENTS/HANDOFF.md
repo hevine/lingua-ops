@@ -51,7 +51,7 @@ git worktree add ../proj-qoder -b refactor/T-002-export-layer
 ## 交接卡
 
 ### [C-005] 模型池 P1/P2 全量收口
-- 状态：待验收（0.3.0-p1p2 已上线验证；代码未提交）
+- 状态：已合入 main（0.3.0-p1p2 已线上验证）
 - 上游：用户 → 下游：Trae
 - 分支：lingua-ops `fix/C-005-pool-p1p2`；宝典 `fix/C-005-pool-p1p2`；LanguTV 仍在其原工作区 `feat/LIB-01-skeleton-core`（叠加，未提交）
 - 交付范围
@@ -77,7 +77,8 @@ git worktree add ../proj-qoder -b refactor/T-002-export-layer
   - 线上 0.3.0-p1p2：interactive 12 条全部带 `thinking=off`，balanced 无 thinking 字段；同一 `reportId` 第二次上报返回 `duplicated:true`
   - 治理台 19:14 重启；宝典 19:14、LanguTV 19:14:41 重启加载新代码；5 个服务全部 health ok
 - 备注
-  - 三个仓库改动均未提交；LanguTV 工作区含他人未提交改动，提交时只挑 `server/src/services/llm.ts`、`poolRemote.ts`
+  - 已合并：lingua-ops `b1f1e67`、宝典 `fc51939`、LanguTV `96f2099`（均合入各自 main）
+  - LanguTV 工作区仍有他人 34 个暂存文件（剧本库/A-007），本次只提交 `llm.ts`、`poolRemote.ts`；该仓仍在 `feat/A-007-pack-bpm-tags` 继续开发，勿整仓提交
   - 明确未做：严格「无租约即拒绝」开关（保留可见性兜底）
 
 ### [C-004] 治理台 P0 鉴权 + P1 上报租约校验
