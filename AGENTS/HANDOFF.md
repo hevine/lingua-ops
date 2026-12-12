@@ -78,6 +78,8 @@ git worktree add ../proj-qoder -b refactor/T-002-export-layer
   - 治理台 19:14 重启；宝典 19:14、LanguTV 19:14:41 重启加载新代码；5 个服务全部 health ok
 - 备注
   - 已合并：lingua-ops `b1f1e67`、宝典 `fc51939`、LanguTV `96f2099`（均合入各自 main）
+  - 已推送远端：lingua-ops `81bc0ab`、宝典 `fc51939`、LanguTV `96f2099`，三仓 main 与 origin/main 一致
+  - 推送时 pre-push gitleaks 命中 `internal/config/config_test.go:18` 的测试假令牌（20 位十六进制串），未改写历史，改为新增 `.gitleaks.toml` 窄范围 allowlist（只放行该字符串，其余沿用默认规则）并在该行加 `gitleaks:allow` 注释，提交 `81bc0ab` 后扫描 18 个提交无命中
   - LanguTV 工作区仍有他人 34 个暂存文件（剧本库/A-007），本次只提交 `llm.ts`、`poolRemote.ts`；该仓仍在 `feat/A-007-pack-bpm-tags` 继续开发，勿整仓提交
   - 明确未做：严格「无租约即拒绝」开关（保留可见性兜底）
 
