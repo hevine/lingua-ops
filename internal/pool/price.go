@@ -78,6 +78,38 @@ func defaultPrices(now time.Time) []PriceEntry {
 			PerUnit: 0.00006, Currency: "CNY", EffectiveFrom: from, Placeholder: true,
 			Note: "占位价：宝典桥接音色按豆包同价估，实际由宝典侧账单决定",
 		},
+		// 小米 MiMo：2026-12 定价，Pro/Flash 沿用 V2.5 官方价（≤256K、未命中缓存）；
+		// TTS 系列限时免费，按 0 元登记，账单页会显示为免费。
+		{
+			ID: "price-llm-mimo-flash", Model: "mimo-v2.6-flash", Unit: "token",
+			InputPerM: 0.7, OutputPerM: 2.1, Currency: "CNY", EffectiveFrom: from,
+			Note: "MiMo 官方价：输入 0.7 / 输出 2.1 元每百万 tokens（≤256K 未命中缓存）",
+		},
+		{
+			ID: "price-llm-mimo-pro", Model: "mimo-v2.6-pro", Unit: "token",
+			InputPerM: 7, OutputPerM: 21, Currency: "CNY", EffectiveFrom: from,
+			Note: "MiMo 官方价：输入 7 / 输出 21 元每百万 tokens（≤256K 未命中缓存）",
+		},
+		{
+			ID: "price-tts-mimo-v25", Model: "mimo-v2.5-tts", Unit: "char",
+			PerUnit: 0, Currency: "CNY", EffectiveFrom: from,
+			Note: "小米 MiMo TTS 限时免费",
+		},
+		{
+			ID: "price-tts-mimo-v25-design", Model: "mimo-v2.5-tts-voicedesign", Unit: "char",
+			PerUnit: 0, Currency: "CNY", EffectiveFrom: from,
+			Note: "小米 MiMo TTS 音色设计限时免费",
+		},
+		{
+			ID: "price-tts-mimo-v25-clone", Model: "mimo-v2.5-tts-voiceclone", Unit: "char",
+			PerUnit: 0, Currency: "CNY", EffectiveFrom: from,
+			Note: "小米 MiMo TTS 音色克隆限时免费",
+		},
+		{
+			ID: "price-tts-mimo-v2", Model: "mimo-v2-tts", Unit: "char",
+			PerUnit: 0, Currency: "CNY", EffectiveFrom: from,
+			Note: "小米 MiMo TTS 限时免费",
+		},
 	}
 }
 

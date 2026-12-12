@@ -50,6 +50,36 @@ git worktree add ../proj-qoder -b refactor/T-002-export-layer
 
 ## 交接卡
 
+### [C-003] 接入小米 MiMo + 打通 TTS dispatch + 消费方思考开关
+- 状态：待验收（2026-12-12 真实 Key 验收：3 条免费 TTS 全部通过；付费 LLM 返回 402，已停用待充值）
+- 上游：用户 → 下游：Trae（已完成）；消费方：waiyu-baodian / waiyu-dialogue-studio
+- 分支 / 工作区：lingua-ops `feat/C-003-mimo-tts-c002`（基于未合并的 C-002 分支，因 price.go 依赖 C-002）；宝典 main 工作区；LanguTV `feat/LIB-01-skeleton-core` 工作区（该仓另有未提交改动，勿整仓提交）
+- 契约
+  - 范围：
+    1. 池内追加厂商 `xiaomi-mimo`（OpenAI 兼容，`https://api.xiaomimimo.com/v1`），tab 顺序在七牛云之后；6 条线路：`mimo-v2.6-flash`(p41)、`mimo-v2.6-pro`(p42)、`mimo-v2.5-tts`(p43)、`mimo-v2.5-tts-voicedesign`(p44)、`mimo-v2.5-tts-voiceclone`(p45)、`mimo-v2-tts`(p46)
+    2. `GET /api/pool/dispatch` 放行 `modality=tts`（此前只 llm/image），TTS 线路可交付给调用方
+    3. MiMo TTS 探针改走 `/chat/completions` + `audio` 对象，解析 `choices[0].message.audio.data`（voiceclone 仅校验 Key）
+    4. 价格表补录 MiMo Pro/Flash token 价与 4 条 0 元 TTS；`defaultPrices` 同步，线上 `prices.json` 已 PUT
+    5. 宝典 `thinkingPatch` 与 LanguTV `postChat` 识别 `xiaomi-mimo`：interactive/long-output 下发 `thinking:{type:disabled}`，deep 下发 enabled
+  - 边界：不做热路径代理；不改免费 TTS 的调用方链路（LanguTV 主配音依赖逐词时间戳，MiMo TTS 不返回，故不接）；不把厂商写进 `defaultProviders`（沿用七牛云的运行态追加方式）
+  - 接口 / 数据口径：`modality` 合法值 llm/image/tts；MiMo TTS 请求体 `{model, messages:[{role:'assistant',content}], audio:{format:'wav',voice:'mimo_default'}}`
+  - 验收标准：见 TASKS.md C-003
+- 交付物
+  - 改动文件：`internal/pool/api.go`、`internal/pool/probe.go`、`internal/pool/price.go`、`internal/pool/pool_test.go`；宝典 `server/src/services/llm.ts`；LanguTV `server/src/services/llm.ts`
+  - 证据：
+    - `gofmt -l` 本次改动无新增差异；`go vet ./internal/pool/` 通过；`go test ./internal/pool/ -count=1` ok（新增 `TestDispatchHTTPAllowsTTSModality`、`TestProbeMimoTTSReadsAudioPayload`）
+    - 隔离 :8799（拷贝池数据 + dummy Key）：`modality=tts` 返回 9 条含 4 条 MiMo TTS；默认画像 20 条含 `mimo-v2.6-flash/pro`
+    - 线上 :8787 已换 0.2.5-mimo（screen 会话 `lingua-ops`）：厂商顺序 `…qiniu, xiaomi-mimo`；真实 langutv 令牌 `modality=tts` 返回 8 条含 3 条 MiMo TTS，balanced 18 条不含 MiMo（LLM 已停用）；waiyu-api / languageTV / local-asr / edge-tts health ok
+    - 两消费方 `npx tsc --noEmit` 均 EXIT=0
+    - 真实 Key 验收（0.2.5-mimo）：`mimo-v2.5-tts` 858ms / `-voicedesign` 812ms / `-voiceclone` 25ms 全绿；直连 mp3 合成 7–8KB 可解码；`mimo-v2-tts` 上游返回 400 Unsupported model，已停用；`mimo-v2.6-flash/pro` 返回 402 Insufficient account balance，已停用待充值
+    - 探针修复：MiMo TTS 探针改用 mp3（wav 60KB+ 会撞 64KB 读取上限导致误报），并增加「截断但含 audio/data 键名」兜底；新增回归用例
+    - 风险实测：LLM 的 402 属 quota，会按同 Key 桶把 4 条免费 TTS 一起冷却到次日；已停用 LLM 并 reset TTS。**已补模态隔离**：`rate`/`quota`/`transient` 只牵连同模态线路，`invalid`（凭证失效）仍整账号扩散；新增 `TestQuotaFailureIsolatedByModality` 覆盖 402/429/401 三种传播范围
+- 备注（坑、待确认项）：
+  - **待用户操作**：面板 → 小米 MiMo → 设置统一 Key，6 条线路才会参与调度；未填前 lines `keySource=none` 自动跳过
+  - 免费 TTS 目前只有治理台可调度，LanguTV / 宝典均未走 `modality=tts`；宝典已有独立的 `mimoTts.ts`（读 `MIMO_API_KEY`），未接池
+  - 线上治理台由 `screen -dmS lingua-ops` 托管；原始 `go run` 进程已停，勿再手动 `go run` 抢 8787
+  - `APP_API_TOKEN` 当前为空（治理台本机开放），如需鉴权先补该 env 再重启
+
 ### [LT-R030-FELLBACK] dispatch 响应透出 fellBack
 - 状态：已上线（2026-12-05 09:3x：r15 二进制重启 :8787，languageTV 已手动拉起，真实 dispatch 验证 fellBack 字段生效；待 review）
 - 上游：用户 → 下游：WorkBuddy（已完成，客户端配套 F-008）

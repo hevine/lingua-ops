@@ -741,12 +741,34 @@ func bucketWide(kind string) bool {
 	return false
 }
 
+// modalityScoped：余额 / 限流 / 上游抖动只牵连同模态线路，不跨模态连坐。
+// 起因（2026-12-12 实测）：小米 MiMo 的付费 LLM 余额为 0（402），同一 Key 下
+// 的免费 TTS 明明可用，却因为按桶扩散被一起判成 exhausted，白丢一天额度。
+// 凭证失效（invalid）仍然整账号扩散——Key 死了，哪个模态都跑不了。
+func modalityScoped(kind string) bool {
+	switch kind {
+	case "rate", "quota", "transient":
+		return true
+	}
+	return false
+}
+
+// lineModality：存量线路可能没写 modality，按默认 LLM 处理，避免空串被当成新模态。
+func lineModality(l Line) string {
+	if l.Modality == "" {
+		return ModalityLLM
+	}
+	return l.Modality
+}
+
 // MarkFailure mirrors markPoolFailure: invalid→invalid, quota→exhausted,
 // everything else→cooling, with an absolute cooldown deadline.
 //
 // 同一配额桶的线路一起冷却：七牛这类网关按账号限流，逐条上报会把「一次 429」
 // 放大成「十次 429」，而且每多试一条就把限流窗口再打满一点。只有真正按线路
 // 归属的错误（模型名 / 参数）才不牵连同桶兄弟。
+// 但余额 / 限流 / 抖动按模态隔离：LLM 的 402 不该连坐同 Key 的免费 TTS。
+// 凭证失效（invalid）例外，仍然整桶扩散。
 func (m *Module) MarkFailure(keyID string, info FailureInfo) error {
 	if keyID == "" {
 		return nil
@@ -762,19 +784,26 @@ func (m *Module) MarkFailure(keyID string, info FailureInfo) error {
 	return m.mutate(func(s *stateFile) {
 		now := time.Now()
 		until := now.Add(time.Duration(info.CooldownMs) * time.Millisecond)
-		var bucket string
+		var bucket, failedModality string
 		for i := range s.Lines {
 			if s.Lines[i].ID == keyID {
 				bucket = s.bucketOf(s.Lines[i])
+				failedModality = lineModality(s.Lines[i])
 				break
 			}
 		}
 		spread := bucket != "" && bucketWide(info.Kind)
+		scopeByModality := modalityScoped(info.Kind)
 		for i := range s.Lines {
 			line := &s.Lines[i]
 			sameLine := line.ID == keyID
-			if !sameLine && !(spread && s.bucketOf(*line) == bucket) {
-				continue
+			if !sameLine {
+				if !(spread && s.bucketOf(*line) == bucket) {
+					continue
+				}
+				if scopeByModality && lineModality(*line) != failedModality {
+					continue
+				}
 			}
 			switch info.Kind {
 			case "invalid":

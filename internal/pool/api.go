@@ -159,14 +159,15 @@ func (a *API) dispatch(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, r, apperr.Invalid("invalid_profile", "profile 支持 balanced/interactive/long-output/deep/vision"))
 		return
 	}
-	// modality 决定从哪类线路交付：llm（默认）走 chat 线路，image 走生图线路。
-	// image 没有画像概念，profile 保留在 URL 里仅为兼容，服务端忽略。
+	// modality 决定从哪类线路交付：llm（默认）走 chat 线路，image 走生图线路，
+	// tts 走语音合成线路（小米 MiMo 等免费 TTS 由此接入）。
+	// 生成类模态没有画像概念，profile 保留在 URL 里仅为兼容，服务端忽略。
 	modality := strings.TrimSpace(r.URL.Query().Get("modality"))
 	if modality == "" {
 		modality = ModalityLLM
 	}
-	if modality != ModalityLLM && modality != ModalityImage {
-		httpx.Fail(w, r, apperr.Invalid("invalid_modality", "modality 支持 llm/image（其它模态接入后再放行）"))
+	if modality != ModalityLLM && modality != ModalityImage && modality != ModalityTTS {
+		httpx.Fail(w, r, apperr.Invalid("invalid_modality", "modality 支持 llm/image/tts（其它模态接入后再放行）"))
 		return
 	}
 	exclude := map[string]bool{}

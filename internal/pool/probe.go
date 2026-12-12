@@ -359,6 +359,9 @@ func probeTTS(c Candidate) (bool, string) {
 		}
 		return false, "所有候选资源 ID 均未授予该 Key · " + lastSummary
 	}
+	if isMimoTTS(c) {
+		return probeMimoTTS(c)
+	}
 	status, body, err := postJSON(
 		strings.TrimRight(c.BaseURL, "/")+"/audio/speech", c.APIKey,
 		map[string]any{
@@ -371,6 +374,64 @@ func probeTTS(c Candidate) (bool, string) {
 		return false, failSummary(status, body, nil)
 	}
 	return true, "200 · TTS 探针通过（合成 2 字符）"
+}
+
+// isMimoTTS：小米 MiMo 的 TTS 走 OpenAI 兼容的 /chat/completions（目标文本放
+// assistant 消息、音色放 audio 对象），没有 /audio/speech 端点，不能走通用探针。
+func isMimoTTS(c Candidate) bool {
+	return strings.Contains(strings.ToLower(c.BaseURL), "xiaomimimo.com") &&
+		strings.Contains(strings.ToLower(c.Model), "tts")
+}
+
+func probeMimoTTS(c Candidate) (bool, string) {
+	lower := strings.ToLower(c.Model)
+	if strings.Contains(lower, "voiceclone") {
+		// 音色克隆必须先提供音频样本；探针没有样本，只校验 Key 与模型可达性。
+		ok, summary := probeKeyOnly(c)
+		return ok, summary + "（音色克隆需音频样本，探针不真合成）"
+	}
+	messages := []map[string]any{{"role": "assistant", "content": "你好"}}
+	// 音色设计必须给 user 描述，且不支持预置音色 voice 字段。
+	// 探针用 mp3：wav 两三个字就会到 60KB+，贴着 postJSON 的 64KB 上限，
+	// 截断后 JSON 解析失败会把「能合成」误报成失败。
+	audio := map[string]any{"format": "mp3", "voice": "mimo_default"}
+	if strings.Contains(lower, "voicedesign") {
+		messages = []map[string]any{
+			{"role": "user", "content": "温柔清亮的年轻女声，语速稍慢"},
+			{"role": "assistant", "content": "你好"},
+		}
+		audio = map[string]any{"format": "mp3"}
+	}
+	status, body, err := postJSON(
+		strings.TrimRight(c.BaseURL, "/")+"/chat/completions", c.APIKey,
+		map[string]any{"model": c.Model, "messages": messages, "audio": audio})
+	if err != nil {
+		return false, failSummary(0, body, err)
+	}
+	if status != 200 {
+		return false, failSummary(status, body, nil)
+	}
+	var resp struct {
+		Choices []struct {
+			Message struct {
+				Audio *struct {
+					Data string `json:"data"`
+				} `json:"audio"`
+			} `json:"message"`
+		} `json:"choices"`
+	}
+	if err := json.Unmarshal(body, &resp); err != nil {
+		// 响应体可能因读取上限被截断：此时 JSON 解析必然失败，但音频字段的
+		// 键名在截断点之前就已出现，按标记判定「合成成功」即可，不误报。
+		if strings.Contains(string(body), `"audio"`) && strings.Contains(string(body), `"data"`) {
+			return true, "200 · MiMo TTS 探针通过（" + c.Model + "，响应体截断但含音频数据）"
+		}
+		return false, "200 · 响应不是 JSON：" + trimBody(body, 120)
+	}
+	if len(resp.Choices) == 0 || resp.Choices[0].Message.Audio == nil || resp.Choices[0].Message.Audio.Data == "" {
+		return false, "200 · 未返回音频数据：" + trimBody(body, 160)
+	}
+	return true, "200 · MiMo TTS 探针通过（" + c.Model + "）"
 }
 
 // ttsVoiceFor picks a probe voice per platform convention:

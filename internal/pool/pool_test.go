@@ -262,6 +262,54 @@ func TestDispatchCooldownAndExcludeAndSuccess(t *testing.T) {
 	}
 }
 
+// 回归（2026-12-12 MiMo 402 事故）：同 Key 的 LLM 余额/限流失败只能冷却同模态，
+// 免费 TTS 必须保持可用；凭证失效则仍然整账号拉黑。
+func TestQuotaFailureIsolatedByModality(t *testing.T) {
+	m := newTestModule(t)
+	now := time.Now()
+	shared := Seal(m.key, "sk-shared")
+	m.state.Lines = []Line{
+		{ID: "L", ProviderID: "xiaomi-mimo", Model: "mimo-v2.6-flash", Modality: ModalityLLM, KeyCipher: shared, KeyFingerprint: "fp-shared", Priority: 10, Enabled: true, Status: StatusReady, CreatedAt: now},
+		{ID: "T", ProviderID: "xiaomi-mimo", Model: "mimo-v2.5-tts", Modality: ModalityTTS, KeyCipher: shared, KeyFingerprint: "fp-shared", Priority: 20, Enabled: true, Status: StatusReady, CreatedAt: now},
+		{ID: "I", ProviderID: "xiaomi-mimo", Model: "mimo-v2.5-tts-voicedesign", Modality: ModalityTTS, KeyCipher: Seal(m.key, "sk-other"), KeyFingerprint: "fp-other", Priority: 30, Enabled: true, Status: StatusReady, CreatedAt: now},
+	}
+	statusOf := func(id string) string {
+		m.mu.RLock()
+		defer m.mu.RUnlock()
+		for _, l := range m.state.Lines {
+			if l.ID == id {
+				return l.Status
+			}
+		}
+		return ""
+	}
+
+	if err := m.MarkFailure("L", FailureInfo{Kind: "quota", CooldownMs: 60000, Message: "402 余额不足"}); err != nil {
+		t.Fatal(err)
+	}
+	if statusOf("L") != StatusExhausted || statusOf("T") != StatusReady || statusOf("I") != StatusReady {
+		t.Fatalf("quota 应只冷却 LLM：L=%s T=%s I=%s", statusOf("L"), statusOf("T"), statusOf("I"))
+	}
+
+	if err := m.MarkFailure("L", FailureInfo{Kind: "rate", CooldownMs: 30000, Message: "429 RPM"}); err != nil {
+		t.Fatal(err)
+	}
+	if statusOf("T") != StatusReady {
+		t.Fatalf("rate 不应跨模态连坐：T=%s", statusOf("T"))
+	}
+
+	// 凭证失效是账号级事实，TTS 也必须一起拉黑。
+	if err := m.MarkFailure("L", FailureInfo{Kind: "invalid", CooldownMs: 60000, Message: "401 invalid key"}); err != nil {
+		t.Fatal(err)
+	}
+	if statusOf("L") != StatusInvalid || statusOf("T") != StatusInvalid {
+		t.Fatalf("invalid 应整账号生效：L=%s T=%s", statusOf("L"), statusOf("T"))
+	}
+	if statusOf("I") != StatusReady {
+		t.Fatalf("不同 Key 的线路不应被牵连：I=%s", statusOf("I"))
+	}
+}
+
 // 回归（P0 缺陷）：面板改序只写 Priority 字段、不动 state 切片位置，
 // Dispatch 必须按 priority 显式排序（对齐 TS 的 ORDER BY priority ASC, created_at ASC），
 // 而不是沿切片物理顺序遍历——否则「重排后调度顺序不变」。
@@ -382,6 +430,106 @@ func TestDispatchHTTPExposesFellBack(t *testing.T) {
 	}
 	if _, ok := interactive["fellBack"]; !ok {
 		t.Fatal("dispatch 响应缺少 fellBack 字段")
+	}
+}
+
+// TTS 线路必须能通过 dispatch 交付（否则免费 TTS 只能看不能用）：
+// modality=tts 只出 tts 线路，默认 modality 仍只出 llm 线路，互不串台。
+func TestDispatchHTTPAllowsTTSModality(t *testing.T) {
+	m := newTestModule(t)
+	_, token, err := m.IssueProject("languageTV")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	line := func(id, model, modality string, priority int) Line {
+		return Line{
+			ID: id, ProviderID: "xiaomi-mimo", Model: model, Modality: modality,
+			BaseURL: "https://api.xiaomimimo.com/v1", KeyCipher: Seal(m.key, "sk-"+id),
+			Priority: priority, Enabled: true, Status: StatusReady, CreatedAt: now,
+		}
+	}
+	m.state.Lines = []Line{
+		line("L1", "mimo-v2.6-flash", ModalityLLM, 10),
+		line("T1", "mimo-v2.5-tts", ModalityTTS, 20),
+	}
+	api := NewAPI(m, "", nil)
+
+	call := func(query string) []string {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/api/pool/dispatch?project=languageTV"+query, nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		rec := httptest.NewRecorder()
+		api.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: 期望 200，得到 %d %s", query, rec.Code, rec.Body.String())
+		}
+		var resp struct {
+			Data struct {
+				Lines []struct {
+					KeyID string `json:"keyId"`
+				} `json:"lines"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+			t.Fatal(err)
+		}
+		ids := make([]string, 0, len(resp.Data.Lines))
+		for _, l := range resp.Data.Lines {
+			ids = append(ids, l.KeyID)
+		}
+		return ids
+	}
+
+	if got := call("&modality=tts"); len(got) != 1 || got[0] != "T1" {
+		t.Fatalf("modality=tts 应只交付 TTS 线路: %v", got)
+	}
+	if got := call(""); len(got) != 1 || got[0] != "L1" {
+		t.Fatalf("默认画像应只交付 LLM 线路: %v", got)
+	}
+}
+
+// MiMo TTS 走 /chat/completions + audio 对象，探针要能解析出 base64 音频；
+// 非 200 时给出可读结论。
+func TestProbeMimoTTSReadsAudioPayload(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/chat/completions" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"audio":{"data":"UklGRg=="}}}]}`))
+	}))
+	defer srv.Close()
+
+	ok, summary := probeMimoTTS(Candidate{
+		BaseURL: srv.URL, APIKey: "sk-test", Model: "mimo-v2.5-tts", Modality: ModalityTTS,
+	})
+	if !ok || !strings.Contains(summary, "MiMo TTS") {
+		t.Fatalf("应识别出音频数据: ok=%v summary=%s", ok, summary)
+	}
+
+	failSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"error":"invalid key"}`))
+	}))
+	defer failSrv.Close()
+	if ok, summary := probeMimoTTS(Candidate{
+		BaseURL: failSrv.URL, APIKey: "sk-bad", Model: "mimo-v2.5-tts", Modality: ModalityTTS,
+	}); ok {
+		t.Fatalf("401 应判定失败: %s", summary)
+	}
+
+	// 响应体被读取上限截断时 JSON 解析必然失败，但音频键名已出现 → 仍应判成功。
+	truncSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"audio":{"data":"AAAA`))
+	}))
+	defer truncSrv.Close()
+	if ok, summary := probeMimoTTS(Candidate{
+		BaseURL: truncSrv.URL, APIKey: "sk-test", Model: "mimo-v2.5-tts-voicedesign", Modality: ModalityTTS,
+	}); !ok {
+		t.Fatalf("截断但含音频字段应判成功: %s", summary)
 	}
 }
 
