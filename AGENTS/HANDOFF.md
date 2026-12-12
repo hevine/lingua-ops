@@ -50,6 +50,32 @@ git worktree add ../proj-qoder -b refactor/T-002-export-layer
 
 ## 交接卡
 
+### [C-004] 治理台 P0 鉴权 + P1 上报租约校验
+- 状态：待验收（0.2.7-auth-lease 已线上验证，已提交并合入 main）
+- 上游：用户 → 下游：Trae
+- 分支 / 工作区：lingua-ops `fix/C-004-console-auth-lease`（已合入 main）；宝典 `fix/C-004-lease-report`（已合入 main）
+- 契约
+  - 范围：
+    1. **P0 鉴权**：`APP_ADDR` 默认改为 `127.0.0.1:8787`；监听非回环地址时强制 `APP_API_TOKEN` 非空且 ≥16 位，否则启动失败；管理令牌比较改常量时间
+    2. **P1 租约**：dispatch 时把「项目 → 本次下发的线路集合」写入内存租约（TTL 15 分钟，上限 4096 条）；usage/failure 上报时校验 `keyId` 归属：租约有效则以租约为准，租约缺失/过期回落到项目可见性（沙箱 + allowlist）
+    3. failure 上报的未知 `kind` 回到服务端分类；`cooldownMs` 上限截断 24h
+    4. 宝典上报链路补齐 `leaseId`（candidate → RotationLine → usage/failure）
+  - 边界：不做严格「无租约即拒绝」（保留老客户端可见性兜底）；不改明文 Key 下发方式；不处理 Provider.Enabled 失效等其它 P1/P2
+  - 接口 / 数据口径：`leaseId` 仍为字符串，空值允许；403 错误码 `report_not_authorized`
+  - 验收标准：见 TASKS.md C-004
+- 交付物
+  - 改动文件：`internal/config/config.go`、`internal/config/config_test.go`、`internal/pool/api.go`、`internal/pool/lease.go`、`internal/pool/authz_test.go`、`internal/pool/pool.go`、`internal/pool/pool_test.go`、`.env.example`、`docs/ONBOARDING.md`、`docs/HANDOFF-metrics-container.md`；宝典 `server/src/services/keyPool.ts`、`poolRemote.ts`、`llm.ts`
+  - 证据：`go vet ./...` 通过；`go test ./... -count=1` 全 ok（新增 `TestLoadRequiresAdminTokenOnNonLoopback`、`TestLoadDefaultsToLoopback`、`TestAuthorizeReport`、`TestReportRejectsLineOutsideLease`、`TestFailureKindNormalizedAndCooldownClamped`）；宝典 `tsc --noEmit` EXIT=0
+  - 线上证据（0.2.7-auth-lease，18:50 重启）：
+    - `lsof` 仅 `127.0.0.1:8787`；用 `en0` 地址访问 `connection refused`
+    - `APP_ADDR=0.0.0.0:8798` + 空令牌启动直接报 `config_invalid: APP_ADDR 监听非回环地址时必须设置 APP_API_TOKEN`
+    - 真实 langutv 令牌：dispatch 18 条 → 排除 1 条后用租约上报 → 租约外 usage/failure 均 403，租约内 usage 200，无租约可见线路 usage 200（兼容兜底）
+    - 宝典 `waiyu-api` 已重启，health ok（pid 57718）
+- 备注（坑、待确认项）：
+  - 线上 `.env` 已改 `APP_ADDR=127.0.0.1:8787`，重启后仅本机可访问；若需局域网访问，必须同时设置 ≥16 位 `APP_API_TOKEN`
+  - LanguTV 已带 leaseId，无需改动；宝典改动未重启前仍走可见性兜底
+  - 遗留：`TestSandboxFailureDoesNotCoolProduction` 的期望由 200 改为 403（沙箱看不到生产线路，明确拒绝）
+
 ### [C-003] 接入小米 MiMo + 打通 TTS dispatch + 消费方思考开关
 - 状态：待验收（2026-12-12 真实 Key 验收：3 条免费 TTS 全部通过；付费 LLM 返回 402，已停用待充值）
 - 上游：用户 → 下游：Trae（已完成）；消费方：waiyu-baodian / waiyu-dialogue-studio
@@ -79,7 +105,7 @@ git worktree add ../proj-qoder -b refactor/T-002-export-layer
   - **待用户操作**：面板 → 小米 MiMo → 设置统一 Key，6 条线路才会参与调度；未填前 lines `keySource=none` 自动跳过
   - 免费 TTS 目前只有治理台可调度，LanguTV / 宝典均未走 `modality=tts`；宝典已有独立的 `mimoTts.ts`（读 `MIMO_API_KEY`），未接池
   - 线上治理台由 `screen -dmS lingua-ops` 托管；原始 `go run` 进程已停，勿再手动 `go run` 抢 8787
-  - `APP_API_TOKEN` 当前为空（治理台本机开放），如需鉴权先补该 env 再重启
+  - `APP_API_TOKEN` 当前为空，仅因监听回环才允许（C-004 起非回环会拒绝启动）
 
 ### [LT-R030-FELLBACK] dispatch 响应透出 fellBack
 - 状态：已上线（2026-12-05 09:3x：r15 二进制重启 :8787，languageTV 已手动拉起，真实 dispatch 验证 fellBack 字段生效；待 review）

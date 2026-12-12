@@ -329,7 +329,7 @@ go build -trimpath -ldflags "-s -w -X main.version=0.1.0" -o bin/lingua-ops ./cm
 ### 10.2 本机 macOS 不回归
 
 ```bash
-APP_ENV=dev APP_ADDR=:8787 APP_ALLOW_SYNTHETIC=1 ./bin/lingua-ops
+APP_ENV=dev APP_ADDR=127.0.0.1:8787 APP_ALLOW_SYNTHETIC=1 ./bin/lingua-ops
 curl -s http://127.0.0.1:8787/api/overview | python3 -m json.tool | head -30
 ```
 

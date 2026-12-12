@@ -229,6 +229,8 @@ type Module struct {
 
 	usage *usageLog
 	trash *trashStore
+	// leases 保存最近 dispatch 的线路快照，用于校验 usage/failure 的归属。
+	leases *leaseStore
 	// prices 是成本面板的单价表（data/pool/prices.json），与线路/资源包分开落盘：
 	// 改价不需要碰池子状态，回滚也不会把线路一起动。
 	prices *priceStore
@@ -245,7 +247,7 @@ func New(cfg config.Config) (*Module, error) {
 		return nil, err
 	}
 
-	m := &Module{cfg: cfg, key: key}
+	m := &Module{cfg: cfg, key: key, leases: newLeaseStore()}
 	if err := m.loadState(); err != nil {
 		return nil, err
 	}

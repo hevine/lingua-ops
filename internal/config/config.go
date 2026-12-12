@@ -4,6 +4,7 @@ package config
 
 import (
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -52,24 +53,24 @@ type Config struct {
 func Load() (Config, error) {
 	match, matchErr := parsePairs(env("APP_CADVISOR_MATCH", ""))
 	cfg := Config{
-		Addr:             env("APP_ADDR", ":8787"),
-		Env:              env("APP_ENV", "dev"),
-		DataDir:          env("APP_DATA_DIR", "./data"),
-		RegistryPath:     env("APP_REGISTRY", "./config/registry.json"),
-		CORSOrigins:      splitList(env("APP_CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173")),
-		MetricsInterval:  envDuration("APP_METRICS_INTERVAL", 5*time.Second),
-		LogRetentionDays: envInt("APP_LOG_RETENTION_DAYS", 7),
-		APIToken:         env("APP_API_TOKEN", ""),
-		AllowSynthetic:   envBool("APP_ALLOW_SYNTHETIC", true),
-		ShutdownGrace:    envDuration("APP_SHUTDOWN_GRACE", 12*time.Second),
-		ReadOnly:         envBool("APP_READ_ONLY", false),
-		PoolReadOnly:     envBool("POOL_READ_ONLY", false),
-		MetricsSource:    strings.ToLower(env("APP_METRICS_SOURCE", "auto")),
-		CadvisorURL:      strings.TrimRight(env("APP_CADVISOR_URL", ""), "/"),
-		CadvisorTimeout:  envDuration("APP_CADVISOR_TIMEOUT", 2*time.Second),
-		CadvisorMatch:    match,
-		CgroupRoot:       env("APP_CGROUP_ROOT", "/sys/fs/cgroup"),
-		PoolMasterKey:    env("APP_POOL_MASTER_KEY", ""),
+		Addr:              env("APP_ADDR", "127.0.0.1:8787"),
+		Env:               env("APP_ENV", "dev"),
+		DataDir:           env("APP_DATA_DIR", "./data"),
+		RegistryPath:      env("APP_REGISTRY", "./config/registry.json"),
+		CORSOrigins:       splitList(env("APP_CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173")),
+		MetricsInterval:   envDuration("APP_METRICS_INTERVAL", 5*time.Second),
+		LogRetentionDays:  envInt("APP_LOG_RETENTION_DAYS", 7),
+		APIToken:          env("APP_API_TOKEN", ""),
+		AllowSynthetic:    envBool("APP_ALLOW_SYNTHETIC", true),
+		ShutdownGrace:     envDuration("APP_SHUTDOWN_GRACE", 12*time.Second),
+		ReadOnly:          envBool("APP_READ_ONLY", false),
+		PoolReadOnly:      envBool("POOL_READ_ONLY", false),
+		MetricsSource:     strings.ToLower(env("APP_METRICS_SOURCE", "auto")),
+		CadvisorURL:       strings.TrimRight(env("APP_CADVISOR_URL", ""), "/"),
+		CadvisorTimeout:   envDuration("APP_CADVISOR_TIMEOUT", 2*time.Second),
+		CadvisorMatch:     match,
+		CgroupRoot:        env("APP_CGROUP_ROOT", "/sys/fs/cgroup"),
+		PoolMasterKey:     env("APP_POOL_MASTER_KEY", ""),
 		DeployTargetsPath: env("APP_DEPLOY_TARGETS", "./config/deploy-targets.json"),
 		DeploySSHKey:      env("APP_DEPLOY_SSH_KEY", ""),
 		DeployTimeout:     envDuration("APP_DEPLOY_TIMEOUT", 10*time.Minute),
@@ -79,6 +80,14 @@ func Load() (Config, error) {
 	var problems []string
 	if cfg.Addr == "" {
 		problems = append(problems, "APP_ADDR 不能为空")
+	} else if !isLoopbackAddr(cfg.Addr) {
+		// 治理台能下发模型池的明文上游 Key，还对局域网开放就太危险了：
+		// 监听 0.0.0.0 / 具体网卡地址时必须显式设置足够长的管理令牌。
+		if cfg.APIToken == "" {
+			problems = append(problems, "APP_ADDR 监听非回环地址时必须设置 APP_API_TOKEN（否则治理台与模型池对局域网开放）")
+		} else if len(cfg.APIToken) < 16 {
+			problems = append(problems, "非回环监听时 APP_API_TOKEN 长度不得少于 16 个字符")
+		}
 	}
 	if cfg.MetricsInterval < time.Second {
 		problems = append(problems, "APP_METRICS_INTERVAL 不得小于 1s")
@@ -173,6 +182,20 @@ func envDuration(key string, def time.Duration) time.Duration {
 		}
 	}
 	return def
+}
+
+// isLoopbackAddr reports whether addr only accepts local connections.
+// ":8787" / "0.0.0.0:8787" / "192.168.x.x:8787" are NOT loopback.
+func isLoopbackAddr(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return false
+	}
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 func splitList(s string) []string {

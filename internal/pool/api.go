@@ -2,14 +2,15 @@
 //
 // Two trust levels share one mux:
 //   - project endpoints (dispatch / usage / failure): Bearer token issued per
-//     project at registration; key plaintext leaves only over loopback;
+//     project at registration; key plaintext leaves only over loopback (the
+//     console refuses to boot on a non-loopback address without APP_API_TOKEN);
 //   - admin endpoints (lines / packs / projects / stats): the console-wide
-//     APP_API_TOKEN, enforced only when one is configured — same policy as the
-//     rest of the panel.
+//     APP_API_TOKEN, enforced whenever one is configured.
 package pool
 
 import (
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -118,12 +119,17 @@ func (a *API) requireProject(w http.ResponseWriter, r *http.Request) (Project, b
 // admin wraps a panel handler with the console-wide token check.
 func (a *API) admin(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if a.apiToken != "" && a.bearer(r) != a.apiToken {
+		if a.apiToken != "" && !tokenEqual(a.bearer(r), a.apiToken) {
 			httpx.Fail(w, r, apperr.Forbidden("unauthorized", "访问令牌缺失或无效"))
 			return
 		}
 		next(w, r)
 	}
+}
+
+// tokenEqual 用常量时间比较管理令牌，避免逐字符比较泄露前缀。
+func tokenEqual(got, want string) bool {
+	return subtle.ConstantTimeCompare([]byte(got), []byte(want)) == 1
 }
 
 // write freezes every admin mutation when POOL_READ_ONLY (or APP_READ_ONLY)
@@ -179,6 +185,9 @@ func (a *API) dispatch(w http.ResponseWriter, r *http.Request) {
 
 	lines, stopped, fellBack := a.mod.DispatchForProject(project, profile, exclude, modality)
 	lease := newLeaseID()
+	// 把这次下发的线路集合记进租约：后续 usage / failure 只能上报其中的线路，
+	// 防止一个调用方（或写错的客户端）改到别人的线路状态。
+	a.mod.RememberLease(lease, project.ID, lines)
 	// 一条候选都没有时告诉调用方「还要等多久」：同桶熔断之后这种情况会变多
 	// （整桶冷却），让客户端等十几秒重试，比直接判节点失败合理得多。
 	var retryAfterMs int64
@@ -245,6 +254,11 @@ func (a *API) usage(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, r, apperr.Invalid("invalid_usage", "providerId 与 model 必填"))
 		return
 	}
+	// keyId 非空时必须属于该项目：租约有效则以租约为准，否则按项目可见性兜底。
+	if req.KeyID != "" && !a.mod.AuthorizeReport(project, req.KeyID, req.LeaseID) {
+		httpx.Fail(w, r, apperr.Forbidden("report_not_authorized", "上报的线路不属于该项目，或租约已失效且线路不可见"))
+		return
+	}
 	record := UsageRecord{
 		Ts: time.Now(), Project: project.ID, ProviderID: req.ProviderID, Model: req.Model,
 		KeyID: req.KeyID, PromptTokens: req.PromptTokens, CompletionTokens: req.CompletionTokens,
@@ -293,11 +307,21 @@ func (a *API) failure(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, r, apperr.Invalid("invalid_failure", "keyId 必填"))
 		return
 	}
+	if !a.mod.AuthorizeReport(project, req.KeyID, req.LeaseID) {
+		httpx.Fail(w, r, apperr.Forbidden("report_not_authorized", "上报的线路不属于该项目，或租约已失效且线路不可见"))
+		return
+	}
 
 	// 客户端已按 TS 规则分类时直接采用（单一事实源，避免两边判定漂移）；
 	// 否则用移植的同一套规则在服务端兜底分类。
 	info := FailureInfo{Kind: req.Kind, CooldownMs: req.CooldownMs, Message: req.Message, Raw: req.Raw}
-	if req.Kind == "" || req.CooldownMs <= 0 {
+	switch info.Kind {
+	case "invalid", "quota", "rate", "transient", "model", "client":
+	default:
+		// 未知分类一律回到服务端规则，避免客户端把任意字符串写进状态机。
+		info.Kind = ""
+	}
+	if info.Kind == "" || info.CooldownMs <= 0 {
 		body := req.Message
 		if req.Reason != "" {
 			body = req.Reason + " " + req.Message
@@ -306,6 +330,10 @@ func (a *API) failure(w http.ResponseWriter, r *http.Request) {
 		if info.Kind == "transient" && req.Reason == "timeout" {
 			info.Message = req.Message
 		}
+	}
+	// 冷却上限 24h：避免调用方误传超大值把线路长期锁死。
+	if info.CooldownMs > 24*3600_000 {
+		info.CooldownMs = 24 * 3600_000
 	}
 	if info.Raw == "" {
 		// 客户端没单独传原文时，message 本身就是上游原文，直接留档

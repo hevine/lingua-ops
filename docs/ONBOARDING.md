@@ -37,7 +37,7 @@ curl -s $BASE/api/services/<你的服务id>/detail             # 看结果
 cd /Users/zhua/workSpace/projects/lingua-ops
 . scripts/goenv.sh                    # 本机无系统 Go，工具链在 .tools/
 make build                          # 前端 + Go 单二进制
-APP_ENV=dev APP_ADDR=:8787 APP_ALLOW_SYNTHETIC=1 ./bin/lingua-ops
+APP_ENV=dev APP_ADDR=127.0.0.1:8787 APP_ALLOW_SYNTHETIC=1 ./bin/lingua-ops
 ```
 
 浏览器打开 `http://127.0.0.1:8787`。`make run` 等价，但不要用 `cmd &` 启动 —— 会话结束进程会被回收。

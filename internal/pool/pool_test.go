@@ -698,6 +698,10 @@ func TestUsageAndFailureAcceptLeaseID(t *testing.T) {
 		t.Fatal(err)
 	}
 	api := NewAPI(m, "", nil)
+	m.state.Lines = []Line{{
+		ID: "L1", ProviderID: "zhipu", Model: "glm-a", Modality: ModalityLLM,
+		KeyCipher: Seal(m.key, "sk-1"), Enabled: true, Status: StatusReady, CreatedAt: time.Now(),
+	}}
 
 	post := func(path, body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, path+"?project=languageTV", strings.NewReader(body))
@@ -825,8 +829,9 @@ func TestSandboxFailureDoesNotCoolProduction(t *testing.T) {
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	api.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("沙箱失败上报应 200, got %d %s", rec.Code, rec.Body.String())
+	// 沙箱项目看不到生产线路：新授权规则下直接 403，比“收下但不生效”更明确。
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("沙箱上报生产线路应 403, got %d %s", rec.Code, rec.Body.String())
 	}
 	if m.state.lineOf("L1").Status != StatusReady || m.state.lineOf("L1").CooldownUntil != nil {
 		t.Fatalf("沙箱失败不应让生产线路冷却: %+v", m.state.lineOf("L1"))
