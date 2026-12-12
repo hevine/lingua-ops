@@ -15,7 +15,7 @@ func TestLoadRequiresAdminTokenOnNonLoopback(t *testing.T) {
 		{name: "非回环无令牌拒绝", addr: "0.0.0.0:8787", token: "", wantErr: true},
 		{name: "非回环空主机拒绝", addr: ":8787", token: "", wantErr: true},
 		{name: "非回环短令牌拒绝", addr: "192.168.1.10:8787", token: "short", wantErr: true},
-		{name: "非回环足够长令牌允许", addr: "0.0.0.0:8787", token: "0123456789abcdef0123", wantErr: false},
+		{name: "非回环足够长令牌允许", addr: "0.0.0.0:8787", token: "0123456789abcdef0123", wantErr: false}, // gitleaks:allow 测试假值，非真实令牌
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

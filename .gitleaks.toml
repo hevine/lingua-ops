@@ -1,0 +1,10 @@
+# gitleaks 配置：只做一件事——放行单元测试里的假令牌。
+# 其余规则全部沿用默认集（useDefault = true），不要在这里放宽通用规则。
+[extend]
+useDefault = true
+
+[allowlist]
+description = "单元测试中的占位令牌，非真实密钥"
+# internal/config/config_test.go 用 20 位十六进制串当「足够长的令牌」，
+# 会被 generic-api-key 命中。这里只放行这一个具体字符串，避免误伤。
+regexes = ['''0123456789abcdef0123''']
