@@ -53,7 +53,7 @@ git worktree add ../proj-qoder -b refactor/T-002-export-layer
 ### [C-003] 接入小米 MiMo + 打通 TTS dispatch + 消费方思考开关
 - 状态：待验收（2026-12-12 真实 Key 验收：3 条免费 TTS 全部通过；付费 LLM 返回 402，已停用待充值）
 - 上游：用户 → 下游：Trae（已完成）；消费方：waiyu-baodian / waiyu-dialogue-studio
-- 分支 / 工作区：lingua-ops `feat/C-003-mimo-tts-c002`（基于未合并的 C-002 分支，因 price.go 依赖 C-002）；宝典 main 工作区；LanguTV `feat/LIB-01-skeleton-core` 工作区（该仓另有未提交改动，勿整仓提交）
+- 分支 / 工作区：lingua-ops `feat/C-003-mimo-tts-c002`（提交 `b5a3ad7`，基于未合并的 C-002 分支，因 price.go 依赖 C-002）；宝典 `feat/C-003-mimo-thinking`（提交 `15cefb8`）；LanguTV `feat/LIB-01-skeleton-core` 工作区（该仓另有未提交改动，勿整仓提交）
 - 契约
   - 范围：
     1. 池内追加厂商 `xiaomi-mimo`（OpenAI 兼容，`https://api.xiaomimimo.com/v1`），tab 顺序在七牛云之后；6 条线路：`mimo-v2.6-flash`(p41)、`mimo-v2.6-pro`(p42)、`mimo-v2.5-tts`(p43)、`mimo-v2.5-tts-voicedesign`(p44)、`mimo-v2.5-tts-voiceclone`(p45)、`mimo-v2-tts`(p46)
@@ -69,7 +69,8 @@ git worktree add ../proj-qoder -b refactor/T-002-export-layer
   - 证据：
     - `gofmt -l` 本次改动无新增差异；`go vet ./internal/pool/` 通过；`go test ./internal/pool/ -count=1` ok（新增 `TestDispatchHTTPAllowsTTSModality`、`TestProbeMimoTTSReadsAudioPayload`）
     - 隔离 :8799（拷贝池数据 + dummy Key）：`modality=tts` 返回 9 条含 4 条 MiMo TTS；默认画像 20 条含 `mimo-v2.6-flash/pro`
-    - 线上 :8787 已换 0.2.5-mimo（screen 会话 `lingua-ops`）：厂商顺序 `…qiniu, xiaomi-mimo`；真实 langutv 令牌 `modality=tts` 返回 8 条含 3 条 MiMo TTS，balanced 18 条不含 MiMo（LLM 已停用）；waiyu-api / languageTV / local-asr / edge-tts health ok
+    - 线上 :8787 已换 0.2.6-mimo（screen 会话 `lingua-ops`）：厂商顺序 `…qiniu, xiaomi-mimo`；真实 langutv 令牌 `modality=tts` 返回 8 条含 3 条 MiMo TTS，balanced 18 条不含 MiMo（LLM 已停用）；waiyu-api / languageTV / local-asr / edge-tts health ok
+    - 模态隔离线上验证：对 LLM 线路 POST `/api/pool/failure`（模拟 quota 402）→ 该 LLM `exhausted`、同 Key 的 TTS 保持 `ready`；随后已 reset
     - 两消费方 `npx tsc --noEmit` 均 EXIT=0
     - 真实 Key 验收（0.2.5-mimo）：`mimo-v2.5-tts` 858ms / `-voicedesign` 812ms / `-voiceclone` 25ms 全绿；直连 mp3 合成 7–8KB 可解码；`mimo-v2-tts` 上游返回 400 Unsupported model，已停用；`mimo-v2.6-flash/pro` 返回 402 Insufficient account balance，已停用待充值
     - 探针修复：MiMo TTS 探针改用 mp3（wav 60KB+ 会撞 64KB 读取上限导致误报），并增加「截断但含 audio/data 键名」兜底；新增回归用例
