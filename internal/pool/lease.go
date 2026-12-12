@@ -85,6 +85,18 @@ func (s *leaseStore) evictSoonestLocked() {
 	}
 }
 
+// allowedLineSet 把项目的白名单转成集合；nil 表示不限制。
+func allowedLineSet(project Project) map[string]bool {
+	if len(project.AllowedLineIDs) == 0 {
+		return nil
+	}
+	allowed := make(map[string]bool, len(project.AllowedLineIDs))
+	for _, id := range project.AllowedLineIDs {
+		allowed[id] = true
+	}
+	return allowed
+}
+
 // RememberLease 记录一次 dispatch 下发的线路集合，供 usage / failure 校验归属。
 func (m *Module) RememberLease(id, projectID string, lines []Candidate) {
 	if m.leases == nil || id == "" {
@@ -114,13 +126,7 @@ func (m *Module) AuthorizeReport(project Project, keyID, leaseID string) bool {
 	}
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	var allowed map[string]bool
-	if len(project.AllowedLineIDs) > 0 {
-		allowed = make(map[string]bool, len(project.AllowedLineIDs))
-		for _, id := range project.AllowedLineIDs {
-			allowed[id] = true
-		}
-	}
+	allowed := allowedLineSet(project)
 	for i := range m.state.Lines {
 		if m.state.Lines[i].ID == keyID {
 			return lineVisible(m.state.Lines[i], allowed, project.Sandbox)

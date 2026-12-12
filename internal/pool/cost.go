@@ -201,13 +201,11 @@ func (m *Module) CostReport(q CostQuery) CostReport {
 		}
 
 		amount := record.Amount
-		if unit != "token" {
-			if amount <= 0 {
-				amount = 1
-			}
-		} else {
+		if unit == "token" {
 			amount = record.PromptTokens + record.CompletionTokens
 		}
+		// 非 token 用量未上报（amount=0）就按 0 计，不再虚构 1 个单位：
+		// 免费模型无所谓，收费模型会因此少算真实消耗。
 
 		bucketKey := record.Model + "|" + unit
 		bucket, ok := unitBuckets[bucketKey]
@@ -306,11 +304,25 @@ func (m *Module) recordCost(record UsageRecord, unit string) (cost float64, plac
 		return 0, false, false
 	}
 	if unit == "token" {
-		cost = float64(record.PromptTokens)/1e6*entry.InputPerM + float64(record.CompletionTokens)/1e6*entry.OutputPerM
+		hit := record.CacheHitTokens
+		if hit < 0 {
+			hit = 0
+		}
+		if hit > record.PromptTokens {
+			hit = record.PromptTokens
+		}
+		miss := record.PromptTokens - hit
+		hitPrice := entry.InputCacheHitPerM
+		if hitPrice <= 0 {
+			hitPrice = entry.InputPerM
+		}
+		cost = float64(miss)/1e6*entry.InputPerM +
+			float64(hit)/1e6*hitPrice +
+			float64(record.CompletionTokens)/1e6*entry.OutputPerM
 	} else {
 		amount := record.Amount
-		if amount <= 0 {
-			amount = 1
+		if amount < 0 {
+			amount = 0
 		}
 		cost = float64(amount) * entry.PerUnit
 	}

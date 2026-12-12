@@ -50,6 +50,36 @@ git worktree add ../proj-qoder -b refactor/T-002-export-layer
 
 ## 交接卡
 
+### [C-005] 模型池 P1/P2 全量收口
+- 状态：待验收（0.3.0-p1p2 已上线验证；代码未提交）
+- 上游：用户 → 下游：Trae
+- 分支：lingua-ops `fix/C-005-pool-p1p2`；宝典 `fix/C-005-pool-p1p2`；LanguTV 仍在其原工作区 `feat/LIB-01-skeleton-core`（叠加，未提交）
+- 交付范围
+  - **P1**
+    - 403 归为单线路 `model`（2h），不再按账号 invalid 连坐
+    - 换平台统一 Key 时自动清除该平台线路的 invalid/exhausted 与冷却
+    - dispatch 下发 `thinking: off|on`，宝典/LanguTV 按指令下发，不再各自判断画像
+    - usage/failure 支持 `reportId` 幂等（10 分钟窗口、8192 上限），两个调用方每次上报生成 UUID
+    - 用量启动只载入最近 200 天；资源包扣减从「每记录排序」改为「按单位排序一次 + 线性扫描」
+  - **P2**
+    - `Provider.Enabled=false` 真正影响调度与 stoppedModels
+    - 面板线路状态按当前时间重算，冷却过期即时显示 ready
+    - `NextReadyAt` 按项目可见性 + 模态计算
+    - TTS/ASR/3D 按 char/second/minute/request 资源包停线，不再只认 image
+    - 跨厂商交错按「紧急/旗舰档位」分组，组内轮转，保住紧急包与 deep 旗舰优先
+    - 400 的模型关键词收紧，普通参数错误不再误冷却 1h
+    - 非 token 用量未上报时不再虚构 1 个单位
+    - 价格表新增 `inputCacheHitPerM`，用量新增 `cacheHitTokens`，两个调用方解析 `prompt_tokens_details.cached_tokens`
+    - 「测通」加互斥，重复点击返回 `probe_busy`
+- 验收证据
+  - `go vet ./...` 通过；`go test ./... -count=1` 全 ok（新增 5 个回归：停用平台、TTS 包停线、换 Key 清冷却、thinking 指令、reportId 幂等）
+  - 宝典 / LanguTV `tsc --noEmit` 均 EXIT=0
+  - 线上 0.3.0-p1p2：interactive 12 条全部带 `thinking=off`，balanced 无 thinking 字段；同一 `reportId` 第二次上报返回 `duplicated:true`
+  - 治理台 19:14 重启；宝典 19:14、LanguTV 19:14:41 重启加载新代码；5 个服务全部 health ok
+- 备注
+  - 三个仓库改动均未提交；LanguTV 工作区含他人未提交改动，提交时只挑 `server/src/services/llm.ts`、`poolRemote.ts`
+  - 明确未做：严格「无租约即拒绝」开关（保留可见性兜底）
+
 ### [C-004] 治理台 P0 鉴权 + P1 上报租约校验
 - 状态：待验收（0.2.7-auth-lease 已线上验证，已提交并合入 main）
 - 上游：用户 → 下游：Trae

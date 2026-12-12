@@ -17,6 +17,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/pcxx/lingua-ops/internal/apperr"
@@ -35,6 +36,9 @@ type API struct {
 	logger   *slog.Logger
 	onEvent  EventSink
 	mux      *http.ServeMux
+	// probeMu 串行化「测通」：面板重复点击/多人同时点会把上游打成并发探测，
+	// 既浪费额度也让结果互相干扰。
+	probeMu sync.Mutex
 }
 
 // NewAPI builds the /api/pool/ handler. apiToken is the console-wide token
@@ -192,7 +196,7 @@ func (a *API) dispatch(w http.ResponseWriter, r *http.Request) {
 	// （整桶冷却），让客户端等十几秒重试，比直接判节点失败合理得多。
 	var retryAfterMs int64
 	if len(lines) == 0 {
-		if readyAt, ok := a.mod.NextReadyAt(time.Now()); ok {
+		if readyAt, ok := a.mod.NextReadyAt(project, modality, time.Now()); ok {
 			retryAfterMs = readyAt.Sub(time.Now()).Milliseconds()
 			if retryAfterMs < 1_000 {
 				retryAfterMs = 1_000
@@ -227,11 +231,15 @@ type usageRequest struct {
 	Model            string `json:"model"`
 	PromptTokens     int64  `json:"promptTokens"`
 	CompletionTokens int64  `json:"completionTokens"`
-	LatencyMs        int64  `json:"latencyMs"`
-	OK               bool   `json:"ok"`
+	// CacheHitTokens: prompt 中命中缓存的部分，用于按缓存命中价计费。
+	CacheHitTokens int64 `json:"cacheHitTokens"`
+	LatencyMs      int64 `json:"latencyMs"`
+	OK             bool  `json:"ok"`
 	// LeaseID ties this report back to the dispatch snapshot that produced the call.
 	LeaseID string `json:"leaseId,omitempty"`
-	Kind    string `json:"kind"`
+	// ReportID 是调用方的幂等键：同一 ID 重复上报只记一次。
+	ReportID string `json:"reportId,omitempty"`
+	Kind     string `json:"kind"`
 	// Node / Lang: 成本归因（哪个节点、哪个语种），缺省不影响记账
 	Node string `json:"node"`
 	Lang string `json:"lang"`
@@ -259,10 +267,17 @@ func (a *API) usage(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, r, apperr.Forbidden("report_not_authorized", "上报的线路不属于该项目，或租约已失效且线路不可见"))
 		return
 	}
+	// 同一 reportId 重复提交（客户端超时重试）只处理一次。
+	if a.mod.DuplicateReport(req.ReportID) {
+		httpx.OK(w, map[string]any{"accepted": true, "duplicated": true})
+		return
+	}
 	record := UsageRecord{
 		Ts: time.Now(), Project: project.ID, ProviderID: req.ProviderID, Model: req.Model,
 		KeyID: req.KeyID, PromptTokens: req.PromptTokens, CompletionTokens: req.CompletionTokens,
-		LatencyMs: req.LatencyMs, OK: req.OK, LeaseID: req.LeaseID, Kind: strings.TrimSpace(req.Kind),
+		CacheHitTokens: req.CacheHitTokens,
+		LatencyMs:      req.LatencyMs, OK: req.OK, LeaseID: req.LeaseID, ReportID: req.ReportID,
+		Kind: strings.TrimSpace(req.Kind),
 		Node: strings.TrimSpace(req.Node), Lang: strings.TrimSpace(req.Lang),
 		Unit: strings.TrimSpace(req.Unit), Amount: req.Amount, Sandbox: project.Sandbox,
 	}
@@ -289,7 +304,9 @@ type failureRequest struct {
 	// RPM / TPM / TPD 这类同码不同因的 429。
 	Raw string `json:"raw"`
 	// LeaseID ties this report back to the dispatch snapshot that produced the call.
-	LeaseID    string `json:"leaseId,omitempty"`
+	LeaseID string `json:"leaseId,omitempty"`
+	// ReportID 是调用方的幂等键：同一 ID 重复上报只处理一次。
+	ReportID   string `json:"reportId,omitempty"`
 	CooldownMs int64  `json:"cooldownMs"`
 }
 
@@ -309,6 +326,10 @@ func (a *API) failure(w http.ResponseWriter, r *http.Request) {
 	}
 	if !a.mod.AuthorizeReport(project, req.KeyID, req.LeaseID) {
 		httpx.Fail(w, r, apperr.Forbidden("report_not_authorized", "上报的线路不属于该项目，或租约已失效且线路不可见"))
+		return
+	}
+	if a.mod.DuplicateReport(req.ReportID) {
+		httpx.OK(w, map[string]any{"ok": true, "duplicated": true})
 		return
 	}
 
@@ -446,6 +467,11 @@ func (a *API) testLine(w http.ResponseWriter, r *http.Request) {
 	} else {
 		defer r.Body.Close()
 	}
+	if !a.probeMu.TryLock() {
+		httpx.Fail(w, r, apperr.Conflict("probe_busy", "已有一次测通在进行，稍后再试"))
+		return
+	}
+	defer a.probeMu.Unlock()
 	result, err := a.mod.TestLine(r.PathValue("id"), body.Generate)
 	if err != nil {
 		httpx.Fail(w, r, err)

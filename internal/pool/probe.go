@@ -329,8 +329,8 @@ func probeTTS(c Candidate) (bool, string) {
 	if c.Protocol == ProtocolArk {
 		payload := map[string]any{
 			"req_params": map[string]any{
-				"text":    "你好",
-				"speaker": "zh_female_vv_uranus_bigtts",
+				"text":         "你好",
+				"speaker":      "zh_female_vv_uranus_bigtts",
 				"audio_params": map[string]any{"format": "mp3", "sample_rate": 24000},
 			},
 		}

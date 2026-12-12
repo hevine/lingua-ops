@@ -27,11 +27,16 @@ type UsageRecord struct {
 	KeyID            string    `json:"keyId"`
 	PromptTokens     int64     `json:"promptTokens"`
 	CompletionTokens int64     `json:"completionTokens"`
-	LatencyMs        int64     `json:"latencyMs"`
-	OK               bool      `json:"ok"`
+	// CacheHitTokens 是 prompt 中命中缓存的 token 数（OpenAI:
+	// prompt_tokens_details.cached_tokens）。缺省 0 表示未上报，按未命中价计。
+	CacheHitTokens int64 `json:"cacheHitTokens,omitempty"`
+	LatencyMs      int64 `json:"latencyMs"`
+	OK             bool  `json:"ok"`
 	// LeaseID is the dispatch snapshot this call belongs to; lets callers
 	// reconcile usage/failure reports with the exact candidate list they saw.
 	LeaseID string `json:"leaseId,omitempty"`
+	// ReportID is the caller-side idempotency key; repeated reports are ignored.
+	ReportID string `json:"reportId,omitempty"`
 	// Sandbox records are kept for observability but must be excluded from
 	// production consumption charts and must never drive pack/cooldown state.
 	Sandbox bool `json:"sandbox,omitempty"`
@@ -72,6 +77,10 @@ type dayTotal struct {
 	ByKind     map[string]int64 `json:"byKind"`
 }
 
+// usageRetentionDays 控制启动时载入内存的用量窗口。成本报表最多看 180 天，
+// 这里留 200 天余量；更早的 jsonl 留在磁盘上，不再全量进内存。
+const usageRetentionDays = 200
+
 func newUsageLog(dir string) (*usageLog, error) {
 	ul := &usageLog{dir: dir, byDay: map[string]*dayTotal{}}
 	paths, err := filepath.Glob(filepath.Join(dir, "usage-*.jsonl"))
@@ -79,7 +88,11 @@ func newUsageLog(dir string) (*usageLog, error) {
 		return nil, apperr.Wrap("pool_usage", "无法扫描用量目录", err)
 	}
 	sort.Strings(paths)
+	cutoff := time.Now().AddDate(0, 0, -usageRetentionDays)
 	for _, path := range paths {
+		if day, err := time.ParseInLocation("2006-01-02", strings.TrimSuffix(strings.TrimPrefix(filepath.Base(path), "usage-"), ".jsonl"), time.Local); err == nil && day.Before(cutoff) {
+			continue
+		}
 		if err := ul.loadFile(path); err != nil {
 			return nil, err
 		}

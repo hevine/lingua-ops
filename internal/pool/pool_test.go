@@ -544,7 +544,7 @@ func TestClassifyFailureMatchesTS(t *testing.T) {
 		{401, "{}", "invalid", "Key 无效"},
 		{402, "{}", "quota", "余额不足"},
 		{403, `{"error":{"message":"insufficient quota"}}`, "quota", "额度"},
-		{403, `{"error":{"message":"no permission"}}`, "invalid", "权限"},
+		{403, `{"error":{"message":"no permission"}}`, "model", "权限"},
 		{404, "{}", "model", "不可用"},
 		{400, `{"error":{"message":"model not found"}}`, "model", "模型名"},
 		{400, `{"error":{"message":"bad param"}}`, "client", "请求参数"},

@@ -231,6 +231,8 @@ type Module struct {
 	trash *trashStore
 	// leases 保存最近 dispatch 的线路快照，用于校验 usage/failure 的归属。
 	leases *leaseStore
+	// reports 是最近处理过的上报 ID，用于 usage/failure 幂等。
+	reports *reportStore
 	// prices 是成本面板的单价表（data/pool/prices.json），与线路/资源包分开落盘：
 	// 改价不需要碰池子状态，回滚也不会把线路一起动。
 	prices *priceStore
@@ -247,7 +249,7 @@ func New(cfg config.Config) (*Module, error) {
 		return nil, err
 	}
 
-	m := &Module{cfg: cfg, key: key, leases: newLeaseStore()}
+	m := &Module{cfg: cfg, key: key, leases: newLeaseStore(), reports: newReportStore()}
 	if err := m.loadState(); err != nil {
 		return nil, err
 	}
@@ -522,6 +524,12 @@ func (s *stateFile) providerOf(id string) *Provider {
 	return nil
 }
 
+// providerEnabled: 未登记的平台按启用处理（老数据/纯线路场景照常调度）。
+func (s *stateFile) providerEnabled(id string) bool {
+	provider := s.providerOf(id)
+	return provider == nil || provider.Enabled
+}
+
 // AddProviderInput registers a platform. id must be a slug; protocol is
 // openai (default) or ark.
 type AddProviderInput struct {
@@ -623,6 +631,20 @@ func (m *Module) SetProviderKey(id, plain string) error {
 		}
 		provider.KeyCipher, provider.KeyMasked, provider.KeyFingerprint = sealed, masked, fingerprint
 		provider.UpdatedAt = time.Now()
+		// 换 Key 等于换了一个账号：沿用旧 Key 的 invalid/exhausted 状态继续挂
+		// 24 小时会让人误以为新 Key 也不可用。这里只重置「使用平台统一 Key」
+		// 的线路，自带 Key 的线路不受影响。
+		for i := range s.Lines {
+			line := &s.Lines[i]
+			if line.ProviderID != id || line.KeyCipher != "" {
+				continue
+			}
+			line.Status = StatusReady
+			line.CooldownUntil = nil
+			line.FailCount = 0
+			line.LastError = ""
+			line.UpdatedAt = time.Now()
+		}
 	})
 	if missing {
 		return apperr.NotFound("provider_not_found", "平台不存在: "+id)
@@ -690,12 +712,7 @@ func (m *Module) listLineViewsLocked(now time.Time) []LineView {
 	packs := m.packViewsLocked(now)
 	views := make([]LineView, 0, len(m.state.Lines))
 	for _, line := range m.state.Lines {
-		source := keySource(line, m.state.Providers)
-		view := LineView{Line: cloneLine(line), HasKey: source != "none", KeySource: source}
-		view.KeyCipher = ""
-		view.PackStopped = modelPackStopped(packs, line.Model, now)
-		view.UrgentExpiry = urgentExpiryMs(packs, line.ProviderID, line.Model, now)
-		views = append(views, view)
+		views = append(views, m.lineViewLocked(line, packs, now))
 	}
 	sort.SliceStable(views, func(i, j int) bool {
 		if views[i].Priority != views[j].Priority {
@@ -710,6 +727,25 @@ func (m *Module) ListLineViews() []LineView {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	return m.listLineViewsLocked(time.Now())
+}
+
+// lineViewLocked builds the panel view for one line. Status is recomputed
+// against the clock so an expired cooldown shows as ready immediately.
+func (m *Module) lineViewLocked(line Line, packs []PackView, now time.Time) LineView {
+	source := keySource(line, m.state.Providers)
+	view := LineView{Line: cloneLine(line), HasKey: source != "none", KeySource: source}
+	view.KeyCipher = ""
+	view.Status = effectiveStatus(line, source != "none", now)
+	if view.Status == StatusReady {
+		view.CooldownUntil = nil
+	}
+	modality := line.Modality
+	if modality == "" {
+		modality = ModalityLLM
+	}
+	view.PackStopped = packStopForModality(packs, line, modality, now)
+	view.UrgentExpiry = urgentExpiryMs(packs, line.ProviderID, line.Model, now)
+	return view
 }
 
 // ResolveLine returns the decrypted line configuration for one id. Used by the
@@ -761,16 +797,19 @@ type Candidate struct {
 	// Bucket is the upstream quota this candidate draws from. Lines sharing one
 	// account (same provider + same key) share one bucket: gateways such as Qiniu
 	// meter RPM/TPM per UID, so one 429 means all of them are limited at once.
-	Bucket    string `json:"bucket,omitempty"`
-	BaseURL   string `json:"baseUrl"`
-	APIKey    string `json:"apiKey"`
-	Model     string `json:"model"`
-	Modality  string `json:"modality"`
+	Bucket   string `json:"bucket,omitempty"`
+	BaseURL  string `json:"baseUrl"`
+	APIKey   string `json:"apiKey"`
+	Model    string `json:"model"`
+	Modality string `json:"modality"`
 	// Params 与 Line.Params 同源，dispatch 时原样透传给调用方
 	Params    map[string]any `json:"params,omitempty"`
-	Protocol  string `json:"protocol"`
-	JSONMode  bool   `json:"jsonMode"`
-	TimeoutMs int    `json:"timeoutMs"`
+	Protocol  string         `json:"protocol"`
+	JSONMode  bool           `json:"jsonMode"`
+	TimeoutMs int            `json:"timeoutMs"`
+	// Thinking 是治理台按画像算出的思考指令：off / on；空表示 auto（调用方自定）。
+	// 调用方据此下发各家参数，避免每接一个厂商都要在客户端补一套画像判断。
+	Thinking  string `json:"thinking,omitempty"`
 	LastError string `json:"lastError,omitempty"`
 }
 
@@ -796,18 +835,18 @@ func (m *Module) providerProtocol(providerID string) string {
 // provider has a unified key (key fallback); it is sealed before anything
 // touches the disk.
 type AddLineInput struct {
-	Label      string `json:"label"`
-	ProviderID string `json:"providerId"`
-	BaseURL    string `json:"baseUrl"`
-	Model      string `json:"model"`
-	APIKey     string `json:"apiKey"`
-	Modality   string `json:"modality"`
+	Label      string         `json:"label"`
+	ProviderID string         `json:"providerId"`
+	BaseURL    string         `json:"baseUrl"`
+	Model      string         `json:"model"`
+	APIKey     string         `json:"apiKey"`
+	Modality   string         `json:"modality"`
 	Params     map[string]any `json:"params,omitempty"`
-	Sandbox    *bool  `json:"sandbox"`
-	JSONMode   *bool  `json:"jsonMode"`
-	TimeoutMs  int    `json:"timeoutMs"`
-	Priority   int    `json:"priority"`
-	Enabled    *bool  `json:"enabled"`
+	Sandbox    *bool          `json:"sandbox"`
+	JSONMode   *bool          `json:"jsonMode"`
+	TimeoutMs  int            `json:"timeoutMs"`
+	Priority   int            `json:"priority"`
+	Enabled    *bool          `json:"enabled"`
 }
 
 func (m *Module) AddLine(input AddLineInput) (LineView, error) {
@@ -876,18 +915,18 @@ func (m *Module) AddLine(input AddLineInput) (LineView, error) {
 
 // PatchLineInput mirrors the TS pool panel: an empty APIKey keeps the old key.
 type PatchLineInput struct {
-	Label      string `json:"label"`
-	ProviderID string `json:"providerId"`
-	BaseURL    string `json:"baseUrl"`
-	Model      string `json:"model"`
-	APIKey     string `json:"apiKey"`
-	Modality   string `json:"modality"`
+	Label      string         `json:"label"`
+	ProviderID string         `json:"providerId"`
+	BaseURL    string         `json:"baseUrl"`
+	Model      string         `json:"model"`
+	APIKey     string         `json:"apiKey"`
+	Modality   string         `json:"modality"`
 	Params     map[string]any `json:"params,omitempty"`
-	Sandbox    *bool  `json:"sandbox"`
-	JSONMode   *bool  `json:"jsonMode"`
-	TimeoutMs  *int   `json:"timeoutMs"`
-	Priority   *int   `json:"priority"`
-	Enabled    *bool  `json:"enabled"`
+	Sandbox    *bool          `json:"sandbox"`
+	JSONMode   *bool          `json:"jsonMode"`
+	TimeoutMs  *int           `json:"timeoutMs"`
+	Priority   *int           `json:"priority"`
+	Enabled    *bool          `json:"enabled"`
 }
 
 func (m *Module) PatchLine(id string, patch PatchLineInput) error {
@@ -1014,12 +1053,7 @@ func (m *Module) LineView(id string) (LineView, error) {
 		if line.ID != id {
 			continue
 		}
-		source := keySource(line, m.state.Providers)
-		view := LineView{Line: cloneLine(line), HasKey: source != "none", KeySource: source}
-		view.KeyCipher = ""
-		view.PackStopped = modelPackStopped(packs, line.Model, now)
-		view.UrgentExpiry = urgentExpiryMs(packs, line.ProviderID, line.Model, now)
-		return view, nil
+		return m.lineViewLocked(line, packs, now), nil
 	}
 	return LineView{}, apperr.NotFound("line_not_found", "线路不存在: "+id)
 }

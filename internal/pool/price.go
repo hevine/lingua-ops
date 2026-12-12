@@ -23,17 +23,20 @@ import (
 // are yuan per million tokens; for every other unit PerUnit is yuan per unit
 // (one image, one char, one second).
 type PriceEntry struct {
-	ID            string    `json:"id"`
-	Model         string    `json:"model"` // 模型名；"*" 为该单位的兜底价
-	ProviderID    string    `json:"providerId,omitempty"`
-	Unit          string    `json:"unit"` // token | char | image | second | request
-	InputPerM     float64   `json:"inputPerM"`
-	OutputPerM    float64   `json:"outputPerM"`
-	PerUnit       float64   `json:"perUnit"`
-	Currency      string    `json:"currency"`
-	EffectiveFrom time.Time `json:"effectiveFrom"`
-	Placeholder   bool      `json:"placeholder"`
-	Note          string    `json:"note,omitempty"`
+	ID         string  `json:"id"`
+	Model      string  `json:"model"` // 模型名；"*" 为该单位的兜底价
+	ProviderID string  `json:"providerId,omitempty"`
+	Unit       string  `json:"unit"` // token | char | image | second | request
+	InputPerM  float64 `json:"inputPerM"`
+	// InputCacheHitPerM 是缓存命中输入价（元/百万 token）；0 表示未单独定价，
+	// 按 InputPerM 计。MiMo 等平台的命中价只有未命中的 1/5，不建模会明显高估。
+	InputCacheHitPerM float64   `json:"inputCacheHitPerM,omitempty"`
+	OutputPerM        float64   `json:"outputPerM"`
+	PerUnit           float64   `json:"perUnit"`
+	Currency          string    `json:"currency"`
+	EffectiveFrom     time.Time `json:"effectiveFrom"`
+	Placeholder       bool      `json:"placeholder"`
+	Note              string    `json:"note,omitempty"`
 }
 
 type priceStore struct {
@@ -82,13 +85,13 @@ func defaultPrices(now time.Time) []PriceEntry {
 		// TTS 系列限时免费，按 0 元登记，账单页会显示为免费。
 		{
 			ID: "price-llm-mimo-flash", Model: "mimo-v2.6-flash", Unit: "token",
-			InputPerM: 0.7, OutputPerM: 2.1, Currency: "CNY", EffectiveFrom: from,
-			Note: "MiMo 官方价：输入 0.7 / 输出 2.1 元每百万 tokens（≤256K 未命中缓存）",
+			InputPerM: 0.7, InputCacheHitPerM: 0.14, OutputPerM: 2.1, Currency: "CNY", EffectiveFrom: from,
+			Note: "MiMo 官方价：输入 0.7（命中缓存 0.14）/ 输出 2.1 元每百万 tokens（≤256K）",
 		},
 		{
 			ID: "price-llm-mimo-pro", Model: "mimo-v2.6-pro", Unit: "token",
-			InputPerM: 7, OutputPerM: 21, Currency: "CNY", EffectiveFrom: from,
-			Note: "MiMo 官方价：输入 7 / 输出 21 元每百万 tokens（≤256K 未命中缓存）",
+			InputPerM: 7, InputCacheHitPerM: 1.4, OutputPerM: 21, Currency: "CNY", EffectiveFrom: from,
+			Note: "MiMo 官方价：输入 7（命中缓存 1.4）/ 输出 21 元每百万 tokens（≤256K）",
 		},
 		{
 			ID: "price-tts-mimo-v25", Model: "mimo-v2.5-tts", Unit: "char",

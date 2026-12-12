@@ -240,83 +240,63 @@ func allocateUsed(packs []Pack, records []UsageRecord, now time.Time) map[string
 		return used
 	}
 
+	// 包按单位分组、按到期时间排序一次；每条记录只做线性扫描。
+	// 之前是「每条记录重新挑候选并排序」，调用量大时是 O(记录数×包数 log 包数)。
+	byUnit := map[string][]Pack{}
+	for _, pack := range packs {
+		if !pack.Enabled {
+			continue
+		}
+		unit := pack.Unit
+		if unit == "" {
+			unit = "token"
+		}
+		byUnit[unit] = append(byUnit[unit], pack)
+	}
+	for unit := range byUnit {
+		sort.SliceStable(byUnit[unit], func(i, j int) bool {
+			return byUnit[unit][i].ExpiresAt.Before(byUnit[unit][j].ExpiresAt)
+		})
+	}
+	earliest := earliestSnapshot(packs)
+
 	for _, record := range records {
-		if !record.OK || record.Ts.Before(earliestSnapshot(packs)) {
+		if !record.OK || record.Ts.Before(earliest) {
 			continue
 		}
-		if record.Unit != "" && record.Unit != "token" {
-			// 非 token 用量：按单位匹配资源包，Amount 为消耗量（缺省 1）
-			amount := record.Amount
+		unit := record.Unit
+		if unit == "" {
+			unit = "token"
+		}
+		var amount int64
+		if unit == "token" {
+			amount = record.PromptTokens + record.CompletionTokens
+		} else {
+			// 非 token 用量未上报就按 0 计，不虚构 1 个单位。
+			amount = record.Amount
+		}
+		for _, pack := range byUnit[unit] {
 			if amount <= 0 {
-				amount = 1
+				break
 			}
-			var candidates []Pack
-			for _, pack := range packs {
-				if pack.Unit != record.Unit {
-					continue
-				}
-				if pack.Enabled &&
-					!record.Ts.Before(pack.SnapshotAt) &&
-					pack.ExpiresAt.After(record.Ts) &&
-					packCovers(pack, record.ProviderID, record.Model) {
-					candidates = append(candidates, pack)
-				}
-			}
-			sort.SliceStable(candidates, func(i, j int) bool {
-				return candidates[i].ExpiresAt.Before(candidates[j].ExpiresAt)
-			})
-			for _, pack := range candidates {
-				if amount <= 0 {
-					break
-				}
-				has := used[pack.ID]
-				room := pack.InitialTokens - has
-				if room < 0 {
-					room = 0
-				}
-				take := amount
-				if room < take {
-					take = room
-				}
-				if take > 0 {
-					used[pack.ID] = has + take
-					amount -= take
-				}
-			}
-			continue
-		}
-		var candidates []Pack
-		for _, pack := range packs {
-			if !isTokenUnit(pack) {
+			if record.Ts.Before(pack.SnapshotAt) || !pack.ExpiresAt.After(record.Ts) {
 				continue
 			}
-			if pack.Enabled &&
-				!record.Ts.Before(pack.SnapshotAt) &&
-				pack.ExpiresAt.After(record.Ts) &&
-				packCovers(pack, record.ProviderID, record.Model) {
-				candidates = append(candidates, pack)
-			}
-		}
-		sort.SliceStable(candidates, func(i, j int) bool {
-			return candidates[i].ExpiresAt.Before(candidates[j].ExpiresAt)
-		})
-		left := record.PromptTokens + record.CompletionTokens
-		for _, pack := range candidates {
-			if left <= 0 {
-				break
+			if !packCovers(pack, record.ProviderID, record.Model) {
+				continue
 			}
 			has := used[pack.ID]
 			room := pack.InitialTokens - has
 			if room < 0 {
 				room = 0
 			}
-			take := left
+			take := amount
 			if room < take {
 				take = room
 			}
 			if take > 0 {
 				used[pack.ID] = has + take
-				left -= take
+				amount -= take
 			}
 		}
 	}
@@ -427,6 +407,56 @@ func imagePackStopped(packs []PackView, model string, now time.Time) bool {
 	return seen && !alive
 }
 
+// modalityUnits: 生成类模态按哪种计量单位挂包。TTS 可能按字符或秒计费，
+// ASR 按秒/分钟，3D 按次；没有对应单位就不做停发（保持可观测即可）。
+func modalityUnits(modality string) map[string]bool {
+	switch modality {
+	case ModalityTTS:
+		return map[string]bool{"char": true, "second": true}
+	case ModalityASR:
+		return map[string]bool{"second": true, "minute": true}
+	case Modality3D:
+		return map[string]bool{"request": true}
+	case ModalityOmni:
+		return map[string]bool{"char": true, "second": true, "request": true}
+	}
+	return nil
+}
+
+// nonTokenPackStopped: 指定模型的非 token 资源包（含 '*' 通用包）全部失效/耗尽。
+func nonTokenPackStopped(packs []PackView, model string, units map[string]bool, now time.Time) bool {
+	if model == "" || len(units) == 0 {
+		return false
+	}
+	alive := false
+	seen := false
+	for _, view := range packs {
+		if !units[view.Pack.Unit] {
+			continue
+		}
+		if view.Model != model && view.Model != "*" {
+			continue
+		}
+		seen = true
+		if view.Enabled && !view.Expired && view.RemainingTokens > 0 {
+			alive = true
+		}
+	}
+	return seen && !alive
+}
+
+// packStopForModality: 按模态选择停发规则。LLM 看 token 包 + 厂商通用包，
+// image 看 image 包，其余看对应非 token 单位。
+func packStopForModality(packs []PackView, line Line, modality string, now time.Time) bool {
+	switch modality {
+	case ModalityLLM:
+		return modelPackStopped(packs, line.Model, now) || providerUniversalStopped(packs, line.ProviderID, now)
+	case ModalityImage:
+		return imagePackStopped(packs, line.Model, now)
+	}
+	return nonTokenPackStopped(packs, line.Model, modalityUnits(modality), now)
+}
+
 // ---- dispatch ---------------------------------------------------------------
 
 type dispatchLine struct {
@@ -435,6 +465,7 @@ type dispatchLine struct {
 	// 否则「换一条线路」其实还在同一个配额里打转。
 	provider  string
 	stopped   bool
+	urgent    bool
 	priority  int
 	createdAt time.Time
 }
@@ -492,12 +523,11 @@ func (m *Module) dispatch(profile RunProfile, exclude map[string]bool, allowed m
 		if !line.Enabled || seenModel[line.Model] || !matchModality(line) || !lineVisible(line, allowed, sandbox) {
 			continue
 		}
+		if !m.state.providerEnabled(line.ProviderID) {
+			continue
+		}
 		seenModel[line.Model] = true
-		if isLLM {
-			if modelPackStopped(packs, line.Model, now) || providerUniversalStopped(packs, line.ProviderID, now) {
-				stoppedModels = append(stoppedModels, line.Model)
-			}
-		} else if imagePackStopped(packs, line.Model, now) {
+		if packStopForModality(packs, line, modality, now) {
 			stoppedModels = append(stoppedModels, line.Model)
 		}
 	}
@@ -515,6 +545,9 @@ func (m *Module) dispatch(profile RunProfile, exclude map[string]bool, allowed m
 		if !lineVisible(line, allowed, sandbox) {
 			continue
 		}
+		if !m.state.providerEnabled(line.ProviderID) {
+			continue
+		}
 		if exclude[line.ID] {
 			continue
 		}
@@ -526,18 +559,15 @@ func (m *Module) dispatch(profile RunProfile, exclude map[string]bool, allowed m
 		if effectiveStatus(line, true, now) != StatusReady {
 			continue
 		}
-		// 额度停发：llm 看 token 包，image 看 unit=image 的包（allocateUsed
-		// 已按单位扣减，包打空即停，不落入上游按量计费）
-		stopped := false
-		if isLLM {
-			stopped = modelPackStopped(packs, line.Model, now) || providerUniversalStopped(packs, line.ProviderID, now)
-		} else {
-			stopped = imagePackStopped(packs, line.Model, now)
-		}
+		// 额度停发：llm 看 token 包，image 看 unit=image，tts/asr/3d 看各自
+		// 计量单位（char/second/minute/request）的显式包；包打空即停，不落入
+		// 上游按量计费。
+		stopped := packStopForModality(packs, line, modality, now)
 		base = append(base, dispatchLine{
 			candidate: withBucket(candidateOf(line, plain, m.providerProtocol(line.ProviderID)), m.state.bucketOf(line)),
 			provider:  line.ProviderID,
 			stopped:   stopped,
+			urgent:    urgentExpiryMs(packs, line.ProviderID, line.Model, now) > 0,
 			priority:  line.Priority,
 			createdAt: line.CreatedAt,
 		})
@@ -565,26 +595,26 @@ func (m *Module) dispatch(profile RunProfile, exclude map[string]bool, allowed m
 	// they expire unused; everything else keeps the operator's order.
 	// No urgent pack = +Inf (sentinel math.MaxInt64), so it sorts last.
 	sort.SliceStable(live, func(i, j int) bool {
-		ui := urgentExpiryMs(packs, live[i].candidate.ProviderID, live[i].candidate.Model, now)
-		if ui == 0 {
-			ui = math.MaxInt64
+		ui := math.MaxInt64
+		if live[i].urgent {
+			ui = 0
 		}
-		uj := urgentExpiryMs(packs, live[j].candidate.ProviderID, live[j].candidate.Model, now)
-		if uj == 0 {
-			uj = math.MaxInt64
+		uj := math.MaxInt64
+		if live[j].urgent {
+			uj = 0
 		}
 		return ui < uj
 	})
 
 	// 画像是 LLM 能力概念，生成类模态没有：直接按 priority/紧急度交付
 	if !isLLM {
-		lines = interleaveProviders(live)
+		lines = interleaveByClass(live, urgencyClass)
 		return lines, stoppedModels, false
 	}
 
 	rule, ok := profileRules[profile]
 	if !ok || profile == ProfileBalanced {
-		lines = interleaveProviders(live)
+		lines = withThinking(interleaveByClass(live, urgencyClass), profile)
 		return lines, stoppedModels, false
 	}
 
@@ -608,7 +638,7 @@ func (m *Module) dispatch(profile RunProfile, exclude map[string]bool, allowed m
 		if len(fallback) == 0 {
 			return nil, stoppedModels, false
 		}
-		return interleaveProviders(fallback), stoppedModels, true
+		return withThinking(interleaveByClass(fallback, urgencyClass), profile), stoppedModels, true
 	}
 
 	if rule.preferQuality {
@@ -617,8 +647,33 @@ func (m *Module) dispatch(profile RunProfile, exclude map[string]bool, allowed m
 			tj := qualityOrder[CapabilitiesOf(accepted[j].candidate.Model, accepted[j].candidate.LastError).Tier]
 			return ti < tj
 		})
+		// 旗舰优先不能被跨厂商轮转抵消：按档位分组，组内再轮转。
+		return withThinking(interleaveByClass(accepted, func(item dispatchLine) int {
+			return qualityOrder[CapabilitiesOf(item.candidate.Model, item.candidate.LastError).Tier]
+		}), profile), stoppedModels, false
 	}
-	return interleaveProviders(accepted), stoppedModels, false
+	return withThinking(interleaveByClass(accepted, urgencyClass), profile), stoppedModels, false
+}
+
+// withThinking 把画像的思考策略翻译成候选上的显式指令。
+// 只有「可开关」的线路才下发 off；始终思考的线路下发 off 会被上游 400。
+func withThinking(lines []Candidate, profile RunProfile) []Candidate {
+	rule, ok := profileRules[profile]
+	if !ok || rule.thinking == "" || rule.thinking == "auto" {
+		return lines
+	}
+	for i := range lines {
+		caps := CapabilitiesOf(lines[i].Model, lines[i].LastError)
+		switch rule.thinking {
+		case "off":
+			if caps.Thinking == ThinkingToggleable {
+				lines[i].Thinking = "off"
+			}
+		case "on":
+			lines[i].Thinking = "on"
+		}
+	}
+	return lines
 }
 
 func candidatesOf(items []dispatchLine) []Candidate {
@@ -634,6 +689,38 @@ func candidatesOf(items []dispatchLine) []Candidate {
 // 单个平台内部仍保持原有顺序（优先级 / 到期紧急度），所以「同平台多条线路」的
 // 相对次序不变；变化只发生在跨平台之间。没有这一步时，七牛的 10 条线路会连排
 // 在列表最前面，客户端「换线路」换到的还是同一个账号，一次 429 会被放大成 10 次。
+// interleaveByClass: 先按「类别」整体排序（紧急包 0 / 普通 1，或旗舰 0 /
+// 标准 1 / 轻量 2），类别内再做跨厂商轮转。这样既避免同账号连排，又不会让
+// 另一个平台的普通线路插到「明天就过期」的包前面，也不会让 deep 画像的
+// 旗舰线路被别家的轻量线路顶掉。
+func interleaveByClass(items []dispatchLine, classOf func(dispatchLine) int) []Candidate {
+	if len(items) < 2 {
+		return candidatesOf(items)
+	}
+	order := make([]int, 0, 4)
+	groups := map[int][]dispatchLine{}
+	for _, item := range items {
+		class := classOf(item)
+		if _, ok := groups[class]; !ok {
+			order = append(order, class)
+		}
+		groups[class] = append(groups[class], item)
+	}
+	sort.Ints(order)
+	out := make([]Candidate, 0, len(items))
+	for _, class := range order {
+		out = append(out, interleaveProviders(groups[class])...)
+	}
+	return out
+}
+
+func urgencyClass(item dispatchLine) int {
+	if item.urgent {
+		return 0
+	}
+	return 1
+}
+
 func interleaveProviders(items []dispatchLine) []Candidate {
 	if len(items) < 2 {
 		return candidatesOf(items)
@@ -849,13 +936,34 @@ func maxInt64(a, b int64) int64 {
 // 只在 dispatch 一条候选都给不出时用得上：以前这种时候客户端只能报「所有模型线路
 // 都不可用」，其实再等十几秒就恢复了。有了这个时间点，调用方可以等一小会儿再试，
 // 而不是把一个本来能成的节点判死。
-func (m *Module) NextReadyAt(now time.Time) (time.Time, bool) {
+//
+// 只统计该项目、该模态真正可能拿到的线路：不能拿没权限/沙箱不可见的线路去算
+// retryAfterMs，也不该让 TTS 请求等 LLM 的冷却。
+func (m *Module) NextReadyAt(project Project, modality string, now time.Time) (time.Time, bool) {
+	if modality == "" {
+		modality = ModalityLLM
+	}
+	allowed := allowedLineSet(project)
+	isLLM := modality == ModalityLLM
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	var soonest time.Time
 	found := false
 	for _, line := range m.state.Lines {
-		if !line.Enabled || (line.Modality != "" && line.Modality != ModalityLLM) {
+		if !line.Enabled || !m.state.providerEnabled(line.ProviderID) {
+			continue
+		}
+		if isLLM {
+			if line.Modality != ModalityLLM && line.Modality != "" {
+				continue
+			}
+		} else if line.Modality != modality {
+			continue
+		}
+		if !lineVisible(line, allowed, project.Sandbox) {
+			continue
+		}
+		if keySource(line, m.state.Providers) == "none" {
 			continue
 		}
 		if line.Status != StatusCooling || line.CooldownUntil == nil {
@@ -886,7 +994,11 @@ func (m *Module) NextReadyAt(now time.Time) (time.Time, bool) {
 // 生成都会先白打两条必然 429 的线路。注意不要顺手加 "exceeded"：RPM/TPM 的报文里也有
 // "rate limit exceeded"，那会把一分钟的限流误判成封一整天。
 var quotaPattern = regexp.MustCompile(`(?i)quota|insufficient|billing|arrears|credit|usage limit|has been paused|service has been paused|额度|余额|配额|欠费|用尽`)
-var modelPattern = regexp.MustCompile(`(?i)model|模型`)
+
+// modelPattern 只认「模型名/模型能力不被接受」的明确说法。
+// 不能用裸 model：普通 400（如 "model produced invalid content"）会被误判成
+// 模型级故障，白冷却一条本来只是参数错误的线路一小时。
+var modelPattern = regexp.MustCompile(`(?i)(unknown|invalid|unsupported|no such)\s+(model|模型)|(model|模型)[^.\n]{0,40}(does not exist|not found|unsupported|不存在|不支持|未找到)|model_not_found|模型不存在|不支持的模型`)
 
 // ClassifyFailure translates an upstream status + body into "switch line? how
 // long to cool down?". Only words about quota itself count as quota —
@@ -917,7 +1029,9 @@ func ClassifyFailure(status int, body string, now time.Time) FailureInfo {
 		if quotaish {
 			return FailureInfo{Kind: "quota", Switchable: true, CooldownMs: toMidnight(), Message: "额度用尽或账号被限制（403）"}
 		}
-		return FailureInfo{Kind: "invalid", Switchable: true, CooldownMs: 6 * 3600_000, Message: "Key 没有该模型的权限（403）"}
+		// 403 多是「这个 Key 没有该模型的权限」，属于单线路问题：
+		// 归 invalid 会按账号桶把所有模态一起拉黑 6 小时，代价过大。
+		return FailureInfo{Kind: "model", Switchable: true, CooldownMs: 2 * 3600_000, Message: "该 Key 没有此模型的权限（403）"}
 	case status == 404:
 		return FailureInfo{Kind: "model", Switchable: true, CooldownMs: 2 * 3600_000, Message: "该线路的模型名或地址不可用（404）"}
 	case status == 400:

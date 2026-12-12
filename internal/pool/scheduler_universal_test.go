@@ -82,7 +82,7 @@ func TestMarkFailureCoolsWholeBucket(t *testing.T) {
 	if lines, _, _ := m.Dispatch(ProfileBalanced, nil); len(lines) != 0 {
 		t.Fatalf("整桶冷却时不应再派发: %v", keyIDs(lines))
 	}
-	if readyAt, ok := m.NextReadyAt(now); !ok || readyAt.Before(now.Add(30*time.Second)) {
+	if readyAt, ok := m.NextReadyAt(Project{ID: "test", AllowDispatch: true}, ModalityLLM, now); !ok || readyAt.Before(now.Add(30*time.Second)) {
 		t.Fatalf("NextReadyAt 应给出接近 40s 后的恢复时间, got %v %v", readyAt, ok)
 	}
 }

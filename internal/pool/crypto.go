@@ -29,8 +29,8 @@ const (
 )
 
 var (
-	base64Pattern  = regexp.MustCompile(`^[A-Za-z0-9+/=]+$`)
-	hexKeyPattern  = regexp.MustCompile(`^[0-9a-fA-F]{64}$`)
+	base64Pattern = regexp.MustCompile(`^[A-Za-z0-9+/=]+$`)
+	hexKeyPattern = regexp.MustCompile(`^[0-9a-fA-F]{64}$`)
 )
 
 // normalizeKey mirrors secret.ts: 64 hex chars → raw bytes; base64 decoding to
