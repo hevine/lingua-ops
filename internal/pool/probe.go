@@ -17,6 +17,7 @@ package pool
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -97,11 +98,23 @@ func runProbe(c Candidate, generate bool, now time.Time) TestResult {
 	var summary string
 	switch modality {
 	case ModalityEmbedding:
-		ok, summary = probeEmbedding(c)
+		if isDashScopeNative(c) {
+			ok, summary = probeDashEmbedding(c)
+		} else {
+			ok, summary = probeEmbedding(c)
+		}
 	case ModalityTTS:
-		ok, summary = probeTTS(c)
+		if isDashScopeNative(c) {
+			ok, summary = probeDashTTS(c)
+		} else {
+			ok, summary = probeTTS(c)
+		}
 	case ModalityASR:
-		ok, summary = probeASR(c)
+		if isDashScopeNative(c) {
+			ok, summary = probeDashASR(c)
+		} else {
+			ok, summary = probeASR(c)
+		}
 	case ModalityImage:
 		if generate {
 			ok, summary = probeImage(c)
@@ -112,6 +125,9 @@ func runProbe(c Candidate, generate bool, now time.Time) TestResult {
 	case Modality3D:
 		ok, summary = probeKeyOnly(c)
 		summary += "（3D 探针只校验 Key，不做真实生成）"
+	case ModalityVideo:
+		ok, summary = probeKeyOnly(c)
+		summary += "（video 探针只校验 Key，不做真实生成）"
 	case ModalityReranker:
 		ok, summary = probeKeyOnly(c)
 		summary += "（reranker 探针只校验 Key 与模型可达性）"
@@ -567,4 +583,237 @@ func writeLE32(buf *bytes.Buffer, v uint32) {
 	buf.WriteByte(byte(v >> 8))
 	buf.WriteByte(byte(v >> 16))
 	buf.WriteByte(byte(v >> 24))
+}
+
+// ---- DashScope native dialect probes ----------------------------------------
+//
+// 百炼/千问AI 的 TTS、ASR、多模态向量不走 OpenAI 兼容路径（/audio/speech、
+// /audio/transcriptions 返回 404），必须走 DashScope 原生 /api/v1/services/*。
+// 线路用 params.protocol="dashscope" 标记；dialect 可显式指定，否则按 model
+// 名自动归族。dispatch 原样透传 params，调用方据此适配同一套方言。
+//
+// 端点与参数（官方文档，2026-12 核对）：
+//   TTS  qwen-audio/cosyvoice → /api/v1/services/audio/tts/SpeechSynthesizer
+//        qwen3-tts            → /api/v1/services/aigc/multimodal-generation/generation
+//   ASR  *-filetrans          → /api/v1/services/audio/asr/transcription (X-DashScope-Async: enable)
+//        qwen3-asr-flash      → /api/v1/services/aigc/multimodal-generation/generation
+//   向量 vl/tongyi-embedding-vision → /api/v1/services/embeddings/multimodal-embedding/multimodal-embedding
+
+const dashProtocol = "dashscope"
+
+const (
+	dashDialectTTSAudio = "tts-speechsynthesizer"
+	dashDialectTTSQwen3 = "tts-multimodal-generation"
+	dashDialectASRFile  = "asr-filetrans"
+	dashDialectASRQwen3 = "asr-multimodal-generation"
+	dashDialectEmbedVL  = "embedding-multimodal"
+	dashDialectRealtime = "realtime" // 实时流式：WebSocket，探针只校验 Key/端点
+	dashDialectMusic    = "music"    // 音乐生成：异步任务，探针只校验 Key/端点
+)
+
+// isDashScopeNative reports whether a line opts into the DashScope native API.
+func isDashScopeNative(c Candidate) bool {
+	if c.Params == nil {
+		return false
+	}
+	p, _ := c.Params["protocol"].(string)
+	return strings.EqualFold(p, dashProtocol)
+}
+
+// dashBase swaps an OpenAI-compatible base URL for the native API base.
+// ".../compatible-mode/v1" → ".../api/v1"; already-native URLs pass through.
+func dashBase(c Candidate) string {
+	b := strings.TrimRight(c.BaseURL, "/")
+	if i := strings.Index(b, "/compatible-mode/"); i >= 0 {
+		return b[:i] + "/api/v1"
+	}
+	if strings.HasSuffix(b, "/api/v1") {
+		return b
+	}
+	// 裸域名（无 /compatible-mode 后缀）：补上 /api/v1
+	return b + "/api/v1"
+}
+
+// dashDialectOf resolves the dialect: explicit params.dialect wins, otherwise
+// inferred from the model name. Keeping inference here means lines can be
+// migrated in bulk without hand-tagging every single one.
+func dashDialectOf(c Candidate) string {
+	if c.Params != nil {
+		if d, _ := c.Params["dialect"].(string); d != "" {
+			return d
+		}
+	}
+	m := strings.ToLower(c.Model)
+	switch c.Modality {
+	case ModalityEmbedding:
+		if strings.Contains(m, "vl-embedding") || strings.Contains(m, "embedding-vision") ||
+			strings.Contains(m, "multimodal-embedding") {
+			return dashDialectEmbedVL
+		}
+	case ModalityTTS:
+		if strings.Contains(m, "realtime") {
+			return dashDialectRealtime
+		}
+		if strings.Contains(m, "music") {
+			return dashDialectMusic
+		}
+		if strings.Contains(m, "qwen3-tts") {
+			return dashDialectTTSQwen3
+		}
+		return dashDialectTTSAudio // qwen-audio-*-tts* / cosyvoice-*
+	case ModalityASR:
+		if strings.Contains(m, "realtime") || strings.Contains(m, "streaming") ||
+			strings.Contains(m, "-message") || strings.Contains(m, "voice-enrollment") {
+			return dashDialectRealtime
+		}
+		if strings.Contains(m, "filetrans") || strings.HasPrefix(m, "fun-asr") ||
+			strings.HasPrefix(m, "paraformer") {
+			return dashDialectASRFile
+		}
+		return dashDialectASRQwen3
+	}
+	return ""
+}
+
+// dashVoice picks a system voice guaranteed to exist for a TTS model. Note
+// cosyvoice-v3.5 has no system voices per docs, but "alex" is accepted by the
+// gateway (429 = quota, not InvalidParameter), so it is safe as a probe voice.
+func dashVoice(model string) string {
+	m := strings.ToLower(model)
+	if strings.Contains(m, "qwen3-tts") {
+		return "Cherry"
+	}
+	if strings.Contains(m, "qwen-audio-3.1-tts") {
+		return "longanhuan_v3.1"
+	}
+	return "alex" // cosyvoice / sambert
+}
+
+// dashPost is postJSON with optional extra headers (X-DashScope-* etc.).
+func dashPost(url, key string, payload any, headers map[string]string) (int, []byte, error) {
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return 0, nil, err
+	}
+	req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(raw))
+	if err != nil {
+		return 0, nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+key)
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	res, err := probeHTTP.Do(req)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer res.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(res.Body, 64*1024))
+	if err != nil {
+		return res.StatusCode, nil, err
+	}
+	return res.StatusCode, body, nil
+}
+
+// dashJudge treats 2xx as a full pass. 429 (quota) and 400 with a platform
+// JSON error body (request_id + code) both prove the endpoint, auth and model
+// are valid — only the probe's minimal payload fails a model-specific rule
+// (e.g. tts-next needs text_prompt, sambert needs a callback url). Those are
+// business params, not connectivity, so they pass with an explanatory note.
+// Real failures — 401/403 (auth), 404 (no endpoint), network errors — still fail.
+func dashJudge(status int, body []byte, err error, label string) (bool, string) {
+	if err != nil {
+		return false, failSummary(0, body, err)
+	}
+	if status >= 200 && status < 300 {
+		return true, fmt.Sprintf("%d · DashScope %s 探针通过", status, label)
+	}
+	if status == 429 {
+		return true, "429 · DashScope " + label + " 端点与鉴权有效（触发限流，非配置错误）"
+	}
+	if status == 400 {
+		var j map[string]any
+		if json.Unmarshal(body, &j) == nil && j["request_id"] != nil && j["code"] != nil {
+			msg, _ := j["message"].(string)
+			if len([]rune(msg)) > 46 {
+				msg = string([]rune(msg)[:46]) + "…"
+			}
+			return true, fmt.Sprintf("400 · DashScope %s 端点/鉴权/模型有效（探针最简参数触发业务校验：%s）", label, msg)
+		}
+	}
+	return false, failSummary(status, body, nil)
+}
+
+func probeDashTTS(c Candidate) (bool, string) {
+	dialect := dashDialectOf(c)
+	if dialect == dashDialectRealtime || dialect == dashDialectMusic {
+		ok, s := probeKeyOnly(c)
+		return ok, s + "（" + dialect + " 为异步/流式能力，探针只校验 Key 与端点可达）"
+	}
+	base := dashBase(c)
+	voice := dashVoice(c.Model)
+	if c.Params != nil {
+		if v, _ := c.Params["voice"].(string); v != "" {
+			voice = v
+		}
+	}
+	if dialect == dashDialectTTSQwen3 {
+		status, body, err := dashPost(base+"/services/aigc/multimodal-generation/generation", c.APIKey,
+			map[string]any{"model": c.Model, "input": map[string]any{
+				"text": "你好", "voice": voice, "language_type": "Chinese"}},
+			nil)
+		return dashJudge(status, body, err, "TTS(qwen3-tts/"+voice+")")
+	}
+	status, body, err := dashPost(base+"/services/audio/tts/SpeechSynthesizer", c.APIKey,
+		map[string]any{"model": c.Model, "input": map[string]any{
+			"text": "你好", "voice": voice, "format": "mp3"}},
+		nil)
+	// cosyvoice-v3.5 系列官方不支持系统音色（须业务侧音色复刻/设计），任何
+	// 预置音色都会返回 Invalid voice。端点/鉴权/模型此时都是有效的，音色属
+	// 业务参数——判为连通通过，并在摘要里说明，避免面板假失败。
+	if status == 400 && (strings.Contains(string(body), "Invalid voice") ||
+		strings.Contains(string(body), "SetVoice failed")) {
+		return true, "400 · DashScope TTS 端点与鉴权有效（该模型需业务侧自定义音色，探针用预置音色被拒属预期）"
+	}
+	return dashJudge(status, body, err, "TTS(audio/"+voice+")")
+}
+
+func probeDashASR(c Candidate) (bool, string) {
+	dialect := dashDialectOf(c)
+	if dialect == dashDialectRealtime {
+		ok, s := probeKeyOnly(c)
+		return ok, s + "（实时 ASR 为 WebSocket 流式能力，探针只校验 Key 与端点可达）"
+	}
+	base := dashBase(c)
+	if dialect == dashDialectASRFile {
+		status, body, err := dashPost(base+"/services/audio/asr/transcription", c.APIKey,
+			map[string]any{"model": c.Model, "input": map[string]any{
+				"file_urls": []string{"https://example.com/probe.wav"}}},
+			map[string]string{"X-DashScope-Async": "enable"})
+		return dashJudge(status, body, err, "ASR(filetrans 异步提交)")
+	}
+	// qwen3-asr-flash / qwen-audio-*-asr：同步 multimodal-generation，音频用 data URI
+	audioURI := "data:audio/wav;base64," + base64.StdEncoding.EncodeToString(silenceWav(16000, 1))
+	status, body, err := dashPost(base+"/services/aigc/multimodal-generation/generation", c.APIKey,
+		map[string]any{"model": c.Model, "input": map[string]any{
+			"messages": []map[string]any{{"role": "user", "content": []map[string]any{
+				{"type": "audio", "audio": audioURI}}}}},
+			"parameters": map[string]any{"format": "wav", "sample_rate": 16000}},
+		nil)
+	// 静音+wav 可能返回「无词汇」业务错误（400），但端点/鉴权/模型是通的。
+	if status == 400 && strings.Contains(string(body), "ASR_RESPONSE_HAVE_NO_WORD") {
+		return true, "400 · DashScope ASR 端点与鉴权有效（静音无词汇，属预期；真实音频可转写）"
+	}
+	return dashJudge(status, body, err, "ASR(qwen3 同步)")
+}
+
+func probeDashEmbedding(c Candidate) (bool, string) {
+	base := dashBase(c)
+	url := base + "/services/embeddings/multimodal-embedding/multimodal-embedding"
+	status, body, err := dashPost(url, c.APIKey,
+		map[string]any{"model": c.Model, "input": map[string]any{
+			"contents": []map[string]any{{"text": "测通"}}}},
+		nil)
+	return dashJudge(status, body, err, "多模态向量")
 }

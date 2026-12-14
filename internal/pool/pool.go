@@ -55,7 +55,7 @@ type Line struct {
 	KeyCipher      string `json:"keyCipher"`
 	KeyMasked      string `json:"keyMasked"`
 	KeyFingerprint string `json:"keyFingerprint"`
-	Modality       string `json:"modality"` // llm | embedding | tts | asr | image | 3d | omni
+	Modality       string `json:"modality"` // llm | embedding | tts | asr | image | video | 3d | omni | reranker
 	// Params 携带每个模型的调用适配参数（图像生成：protocol/path/sizeMode/
 	// watermark…）。调度器不解读它，dispatch 时原样下发，调用方据此适配
 	// 不同生图模型，治理台加新模型不需要客户端改代码。
@@ -67,6 +67,10 @@ type Line struct {
 	TimeoutMs int  `json:"timeoutMs"`
 	Priority  int  `json:"priority"`
 	Enabled   bool `json:"enabled"`
+	// Standby 标记由「用途隔离 Key-5」自动派生的热备线路：低优先级、独立于
+	// 主力线路的状态桶，主力因 429/无效 Key 冷却后它仍是可用候选。
+	Standby    bool   `json:"standby,omitempty"`
+	StandbyFor string `json:"standbyFor,omitempty"` // 对应的主力线路 ID（幂等重建用）
 	// Runtime state, persisted so a console restart does not lose cooldowns.
 	Status        string     `json:"status"` // ready | cooling | exhausted | invalid
 	CooldownUntil *time.Time `json:"cooldownUntil"`
@@ -144,6 +148,7 @@ const (
 	ModalityTTS       = "tts"
 	ModalityASR       = "asr"
 	ModalityImage     = "image"
+	ModalityVideo     = "video" // 视频生成（百炼 wan3.0-video / videoretalk 等），只登记+测通，不进 chat dispatch
 	Modality3D        = "3d"
 	ModalityOmni      = "omni"
 	ModalityReranker  = "reranker" // 重排序（检索配套），不是对话/向量，永不进 chat dispatch
@@ -151,7 +156,7 @@ const (
 
 var validModalities = map[string]bool{
 	ModalityLLM: true, ModalityEmbedding: true, ModalityTTS: true, ModalityASR: true,
-	ModalityImage: true, Modality3D: true, ModalityOmni: true, ModalityReranker: true,
+	ModalityImage: true, ModalityVideo: true, Modality3D: true, ModalityOmni: true, ModalityReranker: true,
 }
 
 var validUnits = map[string]bool{
@@ -797,11 +802,14 @@ type Candidate struct {
 	// Bucket is the upstream quota this candidate draws from. Lines sharing one
 	// account (same provider + same key) share one bucket: gateways such as Qiniu
 	// meter RPM/TPM per UID, so one 429 means all of them are limited at once.
-	Bucket   string `json:"bucket,omitempty"`
-	BaseURL  string `json:"baseUrl"`
-	APIKey   string `json:"apiKey"`
-	Model    string `json:"model"`
-	Modality string `json:"modality"`
+	Bucket  string `json:"bucket,omitempty"`
+	BaseURL string `json:"baseUrl"`
+	// NativeBaseURL 仅原生方言线路（params.protocol=dashscope）填充：调用方
+	// 走 DashScope /api/v1/services/* 时用这个 base；普通 OpenAI 线路留空。
+	NativeBaseURL string `json:"nativeBaseUrl,omitempty"`
+	APIKey        string `json:"apiKey"`
+	Model         string `json:"model"`
+	Modality      string `json:"modality"`
 	// Params 与 Line.Params 同源，dispatch 时原样透传给调用方
 	Params    map[string]any `json:"params,omitempty"`
 	Protocol  string         `json:"protocol"`
@@ -814,12 +822,21 @@ type Candidate struct {
 }
 
 func candidateOf(line Line, apiKey, protocol string) Candidate {
-	return Candidate{
+	c := Candidate{
 		KeyID: line.ID, Label: line.Label, ProviderID: line.ProviderID,
 		BaseURL: line.BaseURL, APIKey: apiKey, Model: line.Model,
 		Modality: line.Modality, Protocol: protocol, Params: line.Params,
 		JSONMode: line.JSONMode, TimeoutMs: line.TimeoutMs, LastError: line.LastError,
 	}
+	// 原生方言线路：把协议标记为 dashscope，并附带换算好的原生 base URL，
+	// 调用方据此走 /api/v1/services/*，无需自己解析兼容域名。
+	if line.Params != nil {
+		if p, _ := line.Params["protocol"].(string); strings.EqualFold(p, "dashscope") {
+			c.Protocol = "dashscope"
+			c.NativeBaseURL = dashBase(Candidate{BaseURL: line.BaseURL})
+		}
+	}
+	return c
 }
 
 // providerProtocol returns the wire protocol of a provider (openai when the
@@ -865,7 +882,7 @@ func (m *Module) AddLine(input AddLineInput) (LineView, error) {
 		input.Modality = ModalityLLM
 	}
 	if !validModalities[input.Modality] {
-		return LineView{}, apperr.Invalid("invalid_line", "modality 只支持 llm/embedding/tts/asr/image/3d/omni/reranker")
+		return LineView{}, apperr.Invalid("invalid_line", "modality 只支持 llm/embedding/tts/asr/image/video/3d/omni/reranker")
 	}
 	// Key 可为空：平台统一 Key 兜底；两边都为空的线路照样允许登记（面板标
 	// 「缺 Key」、不参与调度），支持「先录清单、后补 Key」的运维顺序。
@@ -958,7 +975,7 @@ func (m *Module) PatchLine(id string, patch PatchLineInput) error {
 			}
 			if patch.Modality != "" {
 				if !validModalities[patch.Modality] {
-					return apperr.Invalid("invalid_line", "modality 只支持 llm/embedding/tts/asr/image/3d/omni/reranker")
+					return apperr.Invalid("invalid_line", "modality 只支持 llm/embedding/tts/asr/image/video/3d/omni/reranker")
 				}
 				line.Modality = patch.Modality
 			}
@@ -1170,7 +1187,7 @@ func (m *Module) buildPack(input PackInput) (Pack, error) {
 		input.Modality = ModalityLLM
 	}
 	if !validModalities[input.Modality] {
-		return Pack{}, apperr.Invalid("invalid_pack", "modality 只支持 llm/embedding/tts/asr/image/3d/omni/reranker")
+		return Pack{}, apperr.Invalid("invalid_pack", "modality 只支持 llm/embedding/tts/asr/image/video/3d/omni/reranker")
 	}
 	if input.InitialTokens <= 0 {
 		return Pack{}, apperr.Invalid("invalid_pack", "总额要填正整数（按资源包单位计）")
@@ -1239,7 +1256,7 @@ func (m *Module) PatchPack(id string, patch PackPatch) error {
 			}
 			if patch.Modality != "" {
 				if !validModalities[patch.Modality] {
-					return apperr.Invalid("invalid_pack", "modality 只支持 llm/embedding/tts/asr/image/3d/omni/reranker")
+					return apperr.Invalid("invalid_pack", "modality 只支持 llm/embedding/tts/asr/image/video/3d/omni/reranker")
 				}
 				pack.Modality = patch.Modality
 			}

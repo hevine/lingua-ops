@@ -382,10 +382,12 @@ func modelPackStopped(packs []PackView, model string, now time.Time) bool {
 	return seen && !alive
 }
 
-// imagePackStopped: 当某模型的图像资源包（unit=image，含 '*' 通用包）全部
-// 过期 / 停用 / 耗尽时，该模型的图像线路停发 —— 与 token 包不同，这里没有
-// 「担心误停按量计费」的问题：image 包就是治理台约束出图额度的唯一手段，
-// 没登记任何 image 包的模型不受额度约束（观测不到就不拦）。
+// imagePackStopped: 当某模型的图像资源包（unit=image 或 credit，含 '*' 通用包）
+// 全部过期 / 停用 / 耗尽时，该模型的图像线路停发 —— 与 token 包不同，这里没有
+// 「担心误停按量计费」的问题：这类包就是治理台约束出图额度的唯一手段，
+// 没登记任何包的模型不受额度约束（观测不到就不拦）。
+// credit（平台积分，如腾讯 tokenHub）与 image 一样是「次/张」口径的硬额度，
+// 因此一并纳入停线判定，避免积分耗尽后仍往下发、转按量计费。
 func imagePackStopped(packs []PackView, model string, now time.Time) bool {
 	if model == "" {
 		return false
@@ -393,7 +395,7 @@ func imagePackStopped(packs []PackView, model string, now time.Time) bool {
 	alive := false
 	seen := false
 	for _, view := range packs {
-		if view.Pack.Unit != "image" {
+		if view.Pack.Unit != "image" && view.Pack.Unit != "credit" {
 			continue
 		}
 		if view.Model != model && view.Model != "*" {
@@ -408,7 +410,11 @@ func imagePackStopped(packs []PackView, model string, now time.Time) bool {
 }
 
 // modalityUnits: 生成类模态按哪种计量单位挂包。TTS 可能按字符或秒计费，
-// ASR 按秒/分钟，3D 按次；没有对应单位就不做停发（保持可观测即可）。
+// ASR 按秒/分钟，3D/视频按次；没有对应单位就不做停发（保持可观测即可）。
+//
+// credit（平台积分）与 request 同为「一次调用扣一份」的硬额度口径：腾讯
+// tokenHub 的 3D/视觉模型免费额度以积分发放，耗尽即转按量计费，因此 credit
+// 必须与 request 一起触发停线，否则积分包形同虚设（只观测、不停发）。
 func modalityUnits(modality string) map[string]bool {
 	switch modality {
 	case ModalityTTS:
@@ -416,7 +422,9 @@ func modalityUnits(modality string) map[string]bool {
 	case ModalityASR:
 		return map[string]bool{"second": true, "minute": true}
 	case Modality3D:
-		return map[string]bool{"request": true}
+		return map[string]bool{"request": true, "credit": true}
+	case ModalityVideo:
+		return map[string]bool{"request": true, "second": true, "credit": true}
 	case ModalityOmni:
 		return map[string]bool{"char": true, "second": true, "request": true}
 	}
@@ -445,12 +453,22 @@ func nonTokenPackStopped(packs []PackView, model string, units map[string]bool, 
 	return seen && !alive
 }
 
-// packStopForModality: 按模态选择停发规则。LLM 看 token 包 + 厂商通用包，
-// image 看 image 包，其余看对应非 token 单位。
+// packStopForModality: 按模态选择停发规则。
+//
+// 显式 token 包是所有模态通用的硬额度：安心体验按「每模型 50w token」统一
+// 发放，生成类模型（3d/video/image/tts）的免费额度同样以 token 计量登记。
+// 因此无论什么模态，只要该模型登记了显式 token 包且已耗尽/过期/停用，就停线，
+// 避免落到按量计费。没有显式 token 包的线路行为完全不变——仍按下面各模态的
+// 单位判定，因此 credit（tokenHub 积分类）等既有语义不受影响。
 func packStopForModality(packs []PackView, line Line, modality string, now time.Time) bool {
+	if modelPackStopped(packs, line.Model, now) {
+		return true
+	}
 	switch modality {
-	case ModalityLLM:
-		return modelPackStopped(packs, line.Model, now) || providerUniversalStopped(packs, line.ProviderID, now)
+	// llm / omni / embedding 都按 token 计费（多模态理解与向量同样以 token
+	// 计量免费额度），除显式包外再走厂商通用包停线。
+	case ModalityLLM, ModalityOmni, ModalityEmbedding:
+		return providerUniversalStopped(packs, line.ProviderID, now)
 	case ModalityImage:
 		return imagePackStopped(packs, line.Model, now)
 	}

@@ -59,6 +59,8 @@ func NewAPI(mod *Module, apiToken string, logger *slog.Logger) *API {
 	mux.HandleFunc("POST /api/pool/providers", a.write(a.admin(a.addProvider)))
 	mux.HandleFunc("PATCH /api/pool/providers/{id}", a.write(a.admin(a.patchProvider)))
 	mux.HandleFunc("PUT /api/pool/providers/{id}/key", a.write(a.admin(a.setProviderKey)))
+	mux.HandleFunc("GET /api/pool/providers/{id}/key-slots", a.admin(a.getKeySlots))
+	mux.HandleFunc("PUT /api/pool/providers/{id}/key-slots", a.write(a.admin(a.applyKeySlots)))
 	mux.HandleFunc("DELETE /api/pool/providers/{id}", a.write(a.admin(a.deleteProvider)))
 	mux.HandleFunc("GET /api/pool/lines", a.admin(a.listLines))
 	mux.HandleFunc("POST /api/pool/lines", a.write(a.admin(a.addLine)))
@@ -169,15 +171,16 @@ func (a *API) dispatch(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, r, apperr.Invalid("invalid_profile", "profile 支持 balanced/interactive/long-output/deep/vision"))
 		return
 	}
-	// modality 决定从哪类线路交付：llm（默认）走 chat 线路，image 走生图线路，
-	// tts 走语音合成线路（小米 MiMo 等免费 TTS 由此接入）。
+	// modality 决定从哪类线路交付：llm（默认）走 chat 线路，其余按模态精确匹配。
 	// 生成类模态没有画像概念，profile 保留在 URL 里仅为兼容，服务端忽略。
+	// 所有已登记模态都放行 dispatch：治理台只下发候选（baseUrl/model/key/params），
+	// 具体调用形态由调用方按模态自己适配——放行只是开放能力，不改变既有调用行为。
 	modality := strings.TrimSpace(r.URL.Query().Get("modality"))
 	if modality == "" {
 		modality = ModalityLLM
 	}
-	if modality != ModalityLLM && modality != ModalityImage && modality != ModalityTTS {
-		httpx.Fail(w, r, apperr.Invalid("invalid_modality", "modality 支持 llm/image/tts（其它模态接入后再放行）"))
+	if !validModalities[modality] {
+		httpx.Fail(w, r, apperr.Invalid("invalid_modality", "modality 支持 llm/image/tts/omni/embedding/3d/video/asr/reranker"))
 		return
 	}
 	exclude := map[string]bool{}
@@ -443,6 +446,34 @@ func (a *API) setProviderKey(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	httpx.Fail(w, r, apperr.NotFound("provider_not_found", "平台不存在: "+r.PathValue("id")))
+}
+
+// getKeySlots / applyKeySlots：5 个用途 Key 的只读状态与批量落位。
+// 明文只在 PUT 请求体里经过本机回环；响应只含掩码、指纹和线路计数。
+func (a *API) getKeySlots(w http.ResponseWriter, r *http.Request) {
+	views, err := a.mod.KeySlots(r.PathValue("id"))
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	httpx.OK(w, map[string]any{"slots": views})
+}
+
+func (a *API) applyKeySlots(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Slots       map[string]string `json:"slots"`
+		WithStandby bool              `json:"withStandby"`
+	}
+	if err := decodeBody(r, &body); err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	views, err := a.mod.ApplyKeySlots(r.PathValue("id"), body.Slots, body.WithStandby)
+	if err != nil {
+		httpx.Fail(w, r, err)
+		return
+	}
+	httpx.OK(w, map[string]any{"slots": views})
 }
 
 func (a *API) deleteProvider(w http.ResponseWriter, r *http.Request) {
