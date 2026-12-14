@@ -2,7 +2,7 @@ import type {
   Alert, BatchResult, DeployJob, DeployJobsResponse, DeployScope, DeployTargetsResponse,
   DispatchResponse, EventItem, Graph, LogsResponse, Meta, Overview, PoolLine,
   PoolPack, PoolProject, PoolProvider, PoolStats, PoolAuditRecord, PoolTestResult, PoolTrashEntry,
-  PoolPriceEntry, LangutvCostReport,
+  PoolPriceEntry, PoolKeySlot, LangutvCostReport,
   Release, Sample, ServiceDetail, ServiceView,
 } from './types'
 
@@ -119,6 +119,12 @@ export const api = {
     request<PoolProvider>(`/api/pool/providers/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
   poolSetProviderKey: (id: string, apiKey: string) =>
     request<PoolProvider>(`/api/pool/providers/${id}/key`, { method: 'PUT', body: JSON.stringify({ apiKey }) }),
+  poolKeySlots: (id: string) =>
+    request<{ slots: PoolKeySlot[] }>(`/api/pool/providers/${id}/key-slots`),
+  poolApplyKeySlots: (id: string, slots: Record<string, string>, withStandby: boolean) =>
+    request<{ slots: PoolKeySlot[] }>(`/api/pool/providers/${id}/key-slots`, {
+      method: 'PUT', body: JSON.stringify({ slots, withStandby }),
+    }),
   poolDeleteProvider: (id: string) => request<{ deleted: boolean }>(`/api/pool/providers/${id}`, { method: 'DELETE' }),
   poolTestLine: (id: string, generate = false) =>
     request<PoolTestResult>(`/api/pool/lines/${id}/test`, { method: 'POST', body: JSON.stringify({ generate }) }),

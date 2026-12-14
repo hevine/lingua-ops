@@ -314,7 +314,7 @@ export interface Meta {
 // ---- 模型池（治理台是数据权威） ----------------------------------------------
 
 export type LineStatus = 'ready' | 'cooling' | 'exhausted' | 'invalid'
-export type PoolModality = 'llm' | 'embedding' | 'tts' | 'asr' | 'image' | '3d' | 'omni'
+export type PoolModality = 'llm' | 'embedding' | 'tts' | 'asr' | 'image' | 'video' | '3d' | 'omni' | 'reranker'
 export type PoolUnit = 'token' | 'char' | 'second' | 'minute' | 'image' | 'request'
 
 export interface PoolProvider {
@@ -367,6 +367,25 @@ export interface PoolLine {
   urgentExpiryMs: number
   /** 沙箱线路只对沙箱项目可见，生产项目永不调度到它 */
   sandbox?: boolean
+  /** 用途隔离的 Key-5 热备线路：低优先级，主力冷却时接管 */
+  standby?: boolean
+  standbyFor?: string
+  /** 调用适配参数：protocol=dashscope 表示走 DashScope 原生 /api/v1 方言 */
+  params?: Record<string, string | number | boolean>
+}
+
+/** 平台 5 个用途 Key 槽位的当前落位（只有掩码与指纹，无明文） */
+export interface PoolKeySlot {
+  slot: 'main' | 'omni' | 'generation' | 'voice' | 'standby' | string
+  name: string
+  purpose: string
+  modalities: string[]
+  configured: boolean
+  source?: 'line' | 'provider' | 'none' | string
+  masked?: string
+  fingerprint?: string
+  lines: number
+  standbyLines: number
 }
 
 export interface PoolPack {

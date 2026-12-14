@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Button, EmptyState, Field, Select } from '@waiyubaodian/ui-kit'
 import { api, ApiError } from '../api/client'
-import type { PoolLine, PoolPack, PoolProject, PoolProvider, PoolTrashEntry } from '../api/types'
+import type { PoolKeySlot, PoolLine, PoolPack, PoolProject, PoolProvider, PoolTrashEntry } from '../api/types'
 import { useLive } from '../hooks/useLive'
 import { relative } from '../lib/format'
 import { Panel, SectionHead } from '../components/Glass'
@@ -29,6 +29,7 @@ const MODALITY_STYLE: Record<string, { label: string; color: string }> = {
   tts: { label: '语音合成', color: '#c084fc' },
   asr: { label: '语音识别', color: '#818cf8' },
   image: { label: '图像', color: '#f59e0b' },
+  video: { label: '视频', color: '#ec4899' },
   '3d': { label: '3D', color: '#f97316' },
   omni: { label: '全模态', color: '#22d3ee' },
   reranker: { label: '重排序', color: '#a3e635' },
@@ -41,6 +42,7 @@ const MODALITY_OPTIONS = [
   { value: 'tts', label: '语音合成 TTS' },
   { value: 'asr', label: '语音识别 ASR' },
   { value: 'image', label: '图像生成' },
+  { value: 'video', label: '视频生成' },
   { value: '3d', label: '3D 生成' },
   { value: 'omni', label: '全模态' },
 ]
@@ -400,6 +402,9 @@ function ProviderCard({
 }) {
   const { pushToast } = useLive()
   const [keyModal, setKeyModal] = useState(false)
+  const [slotModal, setSlotModal] = useState(false)
+  // 百炼专用：5 个用途 Key 的故障域隔离（多 Key 不提额，只隔离冷却）
+  const isBailian = provider.id === 'aliyun-bailian'
 
   const clearKey = async () => {
     if (!window.confirm(`确认清除 ${provider.name} 的统一 Key？依赖它的线路将标为「缺 Key」并退出调度。`)) return
@@ -431,6 +436,12 @@ function ProviderCard({
           {provider.hasKey ? `统一 Key ${provider.keyMasked}` : '未配置统一 Key'}
         </span>
         <div className="spacer" />
+        {isBailian && (
+          <Button size="sm" variant="primary" onClick={() => setSlotModal(true)}
+            title="按用途输入 5 个 Key，自动匹配到 llm/omni/image+video/tts+asr/embedding+reranker 线路并建热备">
+            配置 5 个用途 Key
+          </Button>
+        )}
         <Button size="sm" onClick={() => setKeyModal(true)}>{provider.hasKey ? '更换统一 Key' : '设置统一 Key'}</Button>
         {provider.hasKey && <Button size="sm" onClick={() => { void clearKey() }}>清除</Button>}
         <Button
@@ -455,6 +466,15 @@ function ProviderCard({
         onClose={() => setKeyModal(false)}
         onSaved={() => { setKeyModal(false); onChanged() }}
       />
+      {isBailian && (
+        <KeySlotsModal
+          key={slotModal ? 'slots-modal-open' : 'slots-modal-closed'}
+          open={slotModal}
+          provider={provider}
+          onClose={() => setSlotModal(false)}
+          onSaved={() => { setSlotModal(false); onChanged() }}
+        />
+      )}
     </Panel>
   )
 }
@@ -516,6 +536,105 @@ function KeyModal({
   )
 }
 
+/**
+ * 百炼 5-Key 引导：按用途把 Key 写到线路级，自动分桶隔离冷却。
+ * 留空 = 保持该槽位当前 Key 不变；提交后新线路自动继承平台统一 Key。
+ */
+function KeySlotsModal({
+  open, provider, onClose, onSaved,
+}: {
+  open: boolean
+  provider: PoolProvider
+  onClose: () => void
+  onSaved: () => void
+}) {
+  const { pushToast } = useLive()
+  const [slots, setSlots] = useState<PoolKeySlot[]>([])
+  const [values, setValues] = useState<Record<string, string>>({})
+  const [withStandby, setWithStandby] = useState(true)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!open) return
+    setValues({})
+    setError(null)
+    void api.poolKeySlots(provider.id)
+      .then((res) => setSlots(res.slots ?? []))
+      .catch((err: ApiError) => setError(err.message))
+  }, [open, provider.id])
+
+  const submit = async () => {
+    const payload: Record<string, string> = {}
+    for (const [slot, raw] of Object.entries(values)) {
+      const key = (raw ?? '').trim()
+      if (key) payload[slot] = key
+    }
+    if (Object.keys(payload).length === 0) {
+      setError('至少填写一个 Key；留空的用途会保持现状。')
+      return
+    }
+    setBusy(true)
+    setError(null)
+    try {
+      const res = await api.poolApplyKeySlots(provider.id, payload, withStandby)
+      const report = (res.slots ?? []).filter((s) => payload[s.slot] !== undefined)
+      pushToast(`已按用途落位 ${report.length} 个 Key，覆盖 ${report.reduce((n, s) => n + s.lines, 0)} 条线路`, 'success')
+      onSaved()
+    } catch (err) {
+      setError((err as ApiError).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title={`${provider.name} · 5 个用途 Key（自动隔离）`}
+      footer={
+        <>
+          <Button onClick={onClose}>取消</Button>
+          <Button variant="primary" onClick={() => { void submit() }} disabled={busy} loading={busy}>
+            {busy ? '匹配中…' : '保存并自动匹配'}
+          </Button>
+        </>
+      }
+    >
+      <div className="col" style={{ gap: 12 }}>
+        <div className="tiny muted">
+          百炼限流按「主账号 + 模型」合并计算，多个 Key <strong>不增加额度</strong>；
+          这里做的是故障域隔离——某个用途 429/Key 失效只冷却该用途线路，其他用途继续可用。
+          留空 = 保持该用途当前 Key；明文只走本机回环，落盘即 AES-256-GCM 密文。
+        </div>
+        {slots.map((slot) => (
+          <div className="col" style={{ gap: 4 }} key={slot.slot}>
+            <div className="row tiny" style={{ gap: 8 }}>
+              <strong style={{ fontSize: 12 }}>{slot.name}</strong>
+              <span className="muted">{slot.purpose}</span>
+            </div>
+            <Field
+              type="password"
+              size="sm"
+              value={values[slot.slot] ?? ''}
+              onChange={(v) => setValues((prev) => ({ ...prev, [slot.slot]: v }))}
+              placeholder={slot.configured
+                ? `当前 ${slot.masked || slot.fingerprint}${slot.source === 'provider' ? '（继承统一 Key）' : ''} · ${slot.lines} 条线路，粘贴新 Key 即替换`
+                : `未配置（${slot.lines} 条线路），粘贴 API Key`}
+            />
+          </div>
+        ))}
+        <label className="row tiny" style={{ gap: 8, cursor: 'pointer' }}>
+          <input type="checkbox" checked={withStandby} onChange={(e) => setWithStandby(e.target.checked)} />
+          <span>用 Key-5 为其他用途派生热备线路（优先级靠后，主力冷却时自动接管；重复提交不会重复创建）</span>
+        </label>
+        {error && <div className="alert-item critical"><span className="sev" />{error}</div>}
+      </div>
+    </Modal>
+  )
+}
+
 function LineRow({
   line, onMove, onEdit, onReset, onDelete, onTest, first, last,
 }: {
@@ -546,6 +665,14 @@ function LineRow({
           <span className="chip outline" style={{ height: 18 }}>{line.providerId}</span>
           <span className="mono tiny muted">{line.model}</span>
           {line.sandbox && <span className="chip outline" style={{ height: 18, color: '#c084fc' }}>沙箱</span>}
+          {line.standby && (
+            <span className="chip outline" style={{ height: 18, color: 'var(--ok)' }}
+              title={`Key-5 热备线路（主力 ${line.standbyFor} 冷却时接管）`}>热备</span>
+          )}
+          {String(line.params?.protocol ?? '').toLowerCase() === 'dashscope' && (
+            <span className="chip outline" style={{ height: 18, color: '#38bdf8' }}
+              title={`DashScope 原生端点（/api/v1/services/*）· 方言 ${line.params?.dialect ?? '自动识别'}`}>原生端点</span>
+          )}
           {!line.enabled && <span className="chip outline" style={{ height: 18, color: 'var(--ink-3)' }}>已停用</span>}
           {line.keySource === 'none' && (
             <span className="chip outline" style={{ height: 18, color: 'var(--crit)' }} title="线路与平台统一 Key 均为空，不参与调度">缺 Key</span>
