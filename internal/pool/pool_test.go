@@ -377,6 +377,38 @@ func TestDispatchProfileRules(t *testing.T) {
 	}
 }
 
+// vision 画像要把「视觉多模态」的 omni 线路纳入候选（qwen3.5-omni-plus、
+// hy-vision-2.0-instruct 等），但排除音频/实时/实时翻译的 omni，也排除文本 llm。
+func TestDispatchVisionIncludesVisionCapableOmni(t *testing.T) {
+	m := newTestModule(t)
+	now := time.Now()
+	line := func(id, model, modality string, priority int) Line {
+		return Line{ID: id, ProviderID: "zhipu", Model: model, Modality: modality, KeyCipher: Seal(m.key, "sk-"+id), Priority: priority, Enabled: true, Status: StatusReady, CreatedAt: now}
+	}
+	m.state.Lines = []Line{
+		line("V", "glm-4v-flash", ModalityLLM, 10),                 // 视觉专用 llm
+		line("OM", "qwen3.5-omni-plus", ModalityOmni, 20),          // 视觉多模态 omni
+		line("HV", "hy-vision-2.0-instruct", ModalityOmni, 30),     // 视觉多模态 omni
+		line("AU", "qwen-audio-3.1-live", ModalityOmni, 40),        // 音频 omni，应排除
+		line("RT", "qwen3.5-omni-plus-realtime", ModalityOmni, 50), // 实时 omni，应排除
+		line("TX", "glm-4.7-flash", ModalityLLM, 60),               // 文本 llm，应排除
+	}
+	lines, _, fellBack := m.Dispatch(ProfileVision, nil)
+	if fellBack {
+		t.Fatalf("vision 命中了视觉线路，不应回落: %v", keyIDs(lines))
+	}
+	got := keyIDs(lines)
+	want := []string{"V", "OM", "HV"}
+	if len(got) != len(want) {
+		t.Fatalf("vision 应只返回视觉线路: %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("vision 集合/顺序不对: %v, want %v", got, want)
+		}
+	}
+}
+
 func keyIDs(lines []Candidate) []string {
 	out := make([]string, 0, len(lines))
 	for _, l := range lines {

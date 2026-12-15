@@ -152,6 +152,20 @@ func CapabilitiesOf(model string, evidence string) Caps {
 	return Caps{Kind: kind, Thinking: thinking, Tier: tier, Reason: reason}
 }
 
+// isVisionCapableOmni 识别「视觉多模态」的 omni 线路（qwen3.5-omni-plus、
+// hy-vision-2.0-instruct、hunyuan-t1-vision 等）。它们不是 vision-only（能读
+// 文本也能读图），但能承担视觉理解，所以只进视觉画像、不污染文本画像。
+// omni 桶里还混着音频（qwen-audio-*）、实时（-realtime）与实时翻译
+// （livetranslate）线路，这些不能当视觉模型用，按命名排除。
+func isVisionCapableOmni(model string) bool {
+	m := strings.ToLower(model)
+	if strings.Contains(m, "realtime") || strings.Contains(m, "audio") ||
+		strings.Contains(m, "livetranslate") || strings.Contains(m, "live") {
+		return false
+	}
+	return strings.Contains(m, "omni") || strings.Contains(m, "vision")
+}
+
 // ---- request profiles (PROFILE_RULES) --------------------------------------
 
 type RunProfile string
@@ -526,7 +540,12 @@ func (m *Module) dispatch(profile RunProfile, exclude map[string]bool, allowed m
 	// 模态筛选：llm 兼容未记录 modality 的老线路；其余按模态精确匹配
 	matchModality := func(line Line) bool {
 		if isLLM {
-			return line.Modality == ModalityLLM || line.Modality == ""
+			if line.Modality == ModalityLLM || line.Modality == "" {
+				return true
+			}
+			// 视觉画像额外把「视觉多模态」的 omni 线路纳入候选：能看图、但
+			// 独立走 omni 模态桶，不进文本画像（balanced/interactive/deep）。
+			return profile == ProfileVision && line.Modality == ModalityOmni && isVisionCapableOmni(line.Model)
 		}
 		return line.Modality == modality
 	}
@@ -639,7 +658,7 @@ func (m *Module) dispatch(profile RunProfile, exclude map[string]bool, allowed m
 	accepted := make([]dispatchLine, 0, len(live))
 	for _, item := range live {
 		caps := CapabilitiesOf(item.candidate.Model, item.candidate.LastError)
-		if rule.accept(caps) {
+		if rule.accept(caps) || (profile == ProfileVision && isVisionCapableOmni(item.candidate.Model)) {
 			accepted = append(accepted, item)
 		}
 	}

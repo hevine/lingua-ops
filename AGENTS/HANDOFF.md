@@ -50,6 +50,31 @@ git worktree add ../proj-qoder -b refactor/T-002-export-layer
 
 ## 交接卡
 
+### [P1-POOL] 模型池多模态调度接入（TTS 池化 / ASR 逐词对齐 / vision 收编 omni）
+- 状态：已交付（待 review 后重启上线；数据侧「非 llm 模态热备去重」仍待清理）
+- 上游：用户（「⑤⑥④ 全部一次做完」）→ 下游：Trae（已完成）
+- 分支 / 工作区
+  - waiyu-dialogue-studio `feat/P1-pool-multimodal`：`fec1cbe`（⑤ TTS）、`1d62f77`（⑥ ASR）
+  - lingua-ops `feat/P1-vision-omni`：`45fb8b7`（④ vision 收编 omni）
+- 交付范围
+  - **⑤ TTS 池化（火山豆包）**：本地没配豆包 Key 时，`synthesizeLine` 豆包分支回落治理台 `modality=tts` dispatch 的 `doubao-seed-tts-2.0` 线路，Key 托管治理台不落盘；成功按 `unit=char` 上报用量、失败上报冷却坏线。
+  - **⑥ ASR 逐词对齐（通义）**：`alignWordsWithAsr` 走通义同步 multimodal-generation（`qwen3-asr-flash`/`qwen-audio-3.1-asr-flash`），解析 `output.sentence.words` 词级时间戳；配音设置新增 `voice.asrAlign`（默认关），打开后桥接音色（无原生词轴）从「文本估算」升级为「真实词轴」。
+  - **④ vision 收编 omni**：治理台 scheduler 新增 `isVisionCapableOmni`，vision 画像额外纳入 `qwen3.5-omni-plus`/`hy-vision-2.0-instruct`/`hunyuan-t1-vision` 等视觉多模态 omni 线路，排除音频/实时/实时翻译（qwen-audio-*/-realtime/livetranslate），omni 仍不进文本画像。
+  - **边界**：通义/小米 TTS 未接（音色体系与本项目 `_bigtts` 目录不兼容，MiMo 只支持 en，需单独扩音色库）；ASR 对齐只作用于桥接音色分支（doubao/edge 原生词轴优先，估算回落仅在桥接路径）；vision 无调用方（应用侧 `remoteDispatch('vision')` 已就绪，纯预备）。
+- 改动文件
+  - waiyu-dialogue-studio：`server/src/services/poolRemote.ts`（`remoteTtsLines`/`remoteAsrLines`/`reportTtsUsage`/`reportAsrUsage`/`reportTtsFailure`/`reportAsrFailure`）、`server/src/services/ttsPool.ts`（新）、`server/src/services/asrPool.ts`（新）、`server/src/services/tts.ts`、`server/src/services/store.ts`、`server/src/domain/types.ts`
+  - lingua-ops：`internal/pool/scheduler.go`、`internal/pool/pool_test.go`
+- 证据
+  - waiyu-dialogue-studio `tsc --noEmit` 通过（两次）
+  - 实测 TTS 池化：`doubao-seed-tts-2.0` 合成 19629B mp3、usageChars=32、5 个词级时间戳
+  - 实测 ASR 对齐：`'Hello, nice to meet you.'` 转写出 5 个词级时间戳（520/1080/1280/1400/1600ms）
+  - lingua-ops `go vet ./internal/pool/` 无告警；`go test ./internal/pool/ -count=1` 全 ok（新增 `TestDispatchVisionIncludesVisionCapableOmni`）
+- 备注（坑、待确认项）
+  - **生效需重启**：:8787 治理台与 :4577 languageTV 都跑的是旧二进制/旧代码，本次改动需 rebuild + 重启后才生效；languageTV 由治理台托管，`autoStart=false`，重启治理台后需手动拉起（沿用既有重启方案）
+  - **数据侧热备去重仍未做**：P0 只清了 llm 模态，tts/asr/omni 还有大量同 provider+model 重复线路（如 qwen-ai 的 cosyvoice/qwen-audio-tts 各挂两遍、aliyun-bailian sambert 两遍），建议在治理台面板按 modality 再跑一次「同 model 保留一条」清理，否则 dispatch 会下发重复模型
+  - **通义/小米 TTS 待扩音色库**：现有音色目录只有 edge/doubao/bridge 三套，通义（cosyvoice/qwen3-tts）、小米（mimo）要接池需先扩 catalog 条目 + 引擎类型，属独立后续任务
+  - lingua-ops `docs/model-pool-plan-2026-12-14.md` 有未提交改动（P0 方案 v2，本卡未含）
+
 ### [C-005] 模型池 P1/P2 全量收口
 - 状态：已合入 main（0.3.0-p1p2 已线上验证）
 - 上游：用户 → 下游：Trae
