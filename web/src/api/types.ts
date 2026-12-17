@@ -522,6 +522,32 @@ export interface LangutvCostReport {
   missingPrices: string[]
 }
 
+/** 视频套餐水位：只读 LanguTV 的 .data/video-quota.json（AFP / Credits 双账本） */
+export interface VideoQuotaAccount {
+  used: number
+  limit: number
+  unit: string
+}
+
+export interface VideoModelUsage {
+  model: string
+  calls: number
+  seconds: number
+}
+
+export interface VideoQuotaReport {
+  configured: boolean
+  reason?: string
+  source?: string
+  month?: string
+  updatedAt?: string
+  seedance: VideoQuotaAccount | null
+  qwen: VideoQuotaAccount | null
+  calls: number
+  seconds: number
+  byModel: VideoModelUsage[]
+}
+
 export interface PoolTrashEntry {
   kind: string
   id: string

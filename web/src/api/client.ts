@@ -2,7 +2,7 @@ import type {
   Alert, BatchResult, DeployJob, DeployJobsResponse, DeployScope, DeployTargetsResponse,
   DispatchResponse, EventItem, Graph, LogsResponse, Meta, Overview, PoolLine,
   PoolPack, PoolProject, PoolProvider, PoolStats, PoolAuditRecord, PoolTestResult, PoolTrashEntry,
-  PoolPriceEntry, PoolKeySlot, LangutvCostReport,
+  PoolPriceEntry, PoolKeySlot, LangutvCostReport, VideoQuotaReport,
   Release, Sample, ServiceDetail, ServiceView,
 } from './types'
 
@@ -158,6 +158,8 @@ export const api = {
     request<{ prices: PoolPriceEntry[] }>('/api/pool/prices', { method: 'PUT', body: JSON.stringify({ prices }) }),
   poolCost: (days = 30, groupBy = 'node', project = 'langutv') =>
     request<LangutvCostReport>(`/api/pool/cost?days=${days}&groupBy=${groupBy}&project=${encodeURIComponent(project)}`),
+  /** 视频套餐水位（LanguTV 月度账本，读盘，轮询即可做到实时） */
+  poolVideoQuota: () => request<VideoQuotaReport>('/api/pool/video-quota'),
   // entries 可能是 null：Go 的 nil slice 会序列化成 null，调用方必须自己收敛成 []
   poolTrash: () => request<{ entries: PoolTrashEntry[] | null; readOnly: boolean }>('/api/pool/trash'),
   poolRestore: (kind: string, id: string) =>

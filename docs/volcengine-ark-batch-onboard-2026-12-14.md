@@ -14,7 +14,8 @@
 3d 4 / embedding 3 / video 1 / tts-audio 1）；每条线路配一个「用完即停」的
 **50 万 token 安心体验包**；并把 token 包耗尽停线提升为所有模态通用规则（此前生成类
 模态不认 token 包，额度包形同虚设）。**逐条真实测通：8 条可用、8 条平台已因额度用尽
-自动暂停（正是安心体验生效）、5 条需专用端点/接入点、1 条即将下线无权限。**
+自动暂停（正是安心体验生效）、1 条译文经专用 Response API 已可用、4 条待控制台创建
+`ep-` 接入点、1 条即将下线无权限。**（2026-12-15 补：专用端点接入见 §9）
 
 ## 1. 接入概览
 
@@ -118,9 +119,9 @@ image 只看 image/credit 包，3d/video/tts 只看 request/char/second 包—�
 
 | 状态 | 数量 | 模型 |
 |---|---|---|
-| ✅ 200 可用 | 8 | `doubao-seed-2-1-pro-260915`、`doubao-seed-2-1-pro-260628`、`doubao-seed-2-1-turbo-260628`、`doubao-seed-character-260628`、`doubao-seed-2-0-lite-260428`、`doubao-seed-2-0-mini-260428`、`glm-5-2-260617`、`kimi-k3-1-pro-261024` |
+| ✅ 200 可用 | 9 | 原 8 条 + `doubao-seed-translation-250915`（2026-12-15 改走专用 Response API 后测通） |
 | ⏸ 429 额度已停（安心体验生效） | 8 | `glm-5-4-261123`、`glm-5-3-flash-260828`、`doubao-seed-2-1-lite-260915`、`deepseek-v4-1-flash-261017`、`deepseek-v4-1-flash-260910`、`deepseek-v4-1-flash-economy-261017`、`deepseek-v4-pro-ga-260813`、`deepseek-v4-flash-ga-260731` |
-| ⚠ 404/400 需专用端点/接入点 | 6 | `deepseek-v4-pro-260425`、`doubao-seed-2-0-code-preview-260215`、`doubao-seed-2-0-pro-260215`、`doubao-smart-router-250928`、`doubao-seed-translation-250915`（+生成类仅 Key 校验，见下） |
+| ⚠ 待接入点 `ep-` | 4 | `doubao-seed-2-0-code-preview-260215`、`doubao-seed-2-0-pro-260215`、`doubao-smart-router-250928`、`deepseek-v4-pro-260425`（见 §9） |
 | ✅ 生成类 Key 校验通过 | 5 | 4 条 Seedream/Seedance/Seed3D + embedding-vision（探针不真生成，不烧额度） |
 
 > - **429 这批正是「免费用量自动暂停」的证据**：账号 2135233634 的这些模型免费额度已用尽，
@@ -147,3 +148,57 @@ image 只看 image/credit 包，3d/video/tts 只看 request/char/second 包—�
 接入前状态已备份：`data/pool/pool-state.json.bak-before-volc-ark-batch-20261214-214810`；
 旧二进制备份：`bin/lingua-ops-prev-volc-batch-*`。如需回滚调度改动，恢复
 `internal/pool/scheduler.go` 并删 `scheduler_token_all_test.go` 后重建即可（线路/包数据可独立保留）。
+
+## 9. 专用端点接入（2026-12-15 补）
+
+之前 5 条测通失败的模型分两类「专用端点」，本次按专用端点处理：
+
+### 9.1 专用 API 端点：`doubao-seed-translation-250915`（已接入可用）
+
+- **为什么不行**：官方对该模型的报错是 `HTTP 400 InvalidParameter: the requested model
+  doubao-seed-translation-250915 does not support this api`——它不接受
+  `/chat/completions`，走的是 **Response API** `POST {baseUrl}/responses`。
+- **请求形态**：`input` 必须是对象数组，且每段带 `translation_options`
+  （纯字符串会被 400 拒绝，实测确认）：
+  ```json
+  {"model":"doubao-seed-translation-250915",
+   "input":[{"role":"user","content":[{"type":"input_text","text":"你好",
+     "translation_options":{"source_language":"zh","target_language":"en"}}]}]}
+  ```
+- **落库**：线路 `params={protocol:ark, api:"responses", path:"/responses", kind:"translation"}`，
+  标签 `方舟 · Doubao-Seed-Translation [专用端点·Responses API]`，已启用。
+- **探针支持**：`internal/pool/probe.go` 新增 `isResponsesAPI`（`params.api="responses"`
+  或 `params.path="/responses"` 命中）与 `probeResponses`（翻译模型发 `translation_options`，
+  其他走通用 `input:"ping"`）；`runProbe` llm 分支按此分流。新增测试
+  `internal/pool/probe_responses_test.go`（路径/负载/译文解析/404 失败），`go test ./...`
+  与 `go vet` 全绿，已重建并重启服务。
+- **实测**：`POST /api/pool/lines/{id}/test` → `200 · responses 探针通过（Hello）`。
+- **调用方约定**：dispatch 下发的 `candidate.params.api == "responses"`（或
+  `params.path == "/responses"`）时，请求地址改为 `{baseUrl}/responses` 并按上表组包，
+  不要发 `/chat/completions`。
+
+### 9.2 推理接入点：其余 4 条（待控制台创建 `ep-`）
+
+以下模型无法用模型 ID 直调（`/chat/completions` 与 `/responses` 均实测
+`HTTP 404 InvalidEndpointOrModel.NotFound: does not exist or you do not have access`），
+必须在火山方舟控制台创建**推理接入点**，拿 `ep-xxxx` 作为 `model` 调用：
+
+| 模型 ID | 当前状态 | 控制台怎么建 | 备注 |
+|---|---|---|---|
+| `doubao-smart-router-250928` | 待接入点 | 「智能模型路由」→ 创建智能路由接入点（选一个基线模型+路由策略） | 官方文档 82379/1828788：调用时 `model` 填路由接入点 ID，平台返回实际命中模型 |
+| `doubao-seed-2-0-code-preview-260215` | 待接入点 | 在线推理 → 创建推理接入点；若列表无该模型需先申请邀测/开通权限 | 预览版，邀测权限 |
+| `doubao-seed-2-0-pro-260215` | 待接入点（即将下线） | 同上；若控制台已下线该版本则无法新建 | 建议改用 Seed-2.1-pro |
+| `deepseek-v4-pro-260425` | 待接入点 | 同上；官网模型目录未列出该 ID | 正式版是 `deepseek-v4-pro-ga-260813`（当前账号已 429 额度用尽） |
+
+- **现状**：4 条线路保持禁用，标签 `[待接入点·需控制台创建ep-接入点]`，不参与调度。
+- **绑定工具**：`scripts/volc-bind-endpoint.py`（幂等，支持 `--dry-run`）：
+  ```bash
+  python3 scripts/volc-bind-endpoint.py \
+      doubao-smart-router-250928=ep-20261215xxxx-abcde \
+      doubao-seed-2-0-code-preview-260215=ep-20261215xxxx-fghij
+  ```
+  它会：把 `model` 改为 `ep-` ID、在 `params` 记 `{modelId, endpointId}`（保留其他参数）、
+  标签改为 `[专用端点·接入点调用]`、启用并立即真实测通。绑定后 dispatch 下发的
+  `candidate.model` 即 `ep-` ID，调用方无需改代码；若仍 FAIL（无权限/邀测未开），
+  控制台开通后重跑即可。
+- **验证**：脚本 `--dry-run` 已对 `smart-router` / `code-preview` 命中对应线路，输出预期补丁。

@@ -82,6 +82,8 @@ func NewAPI(mod *Module, apiToken string, logger *slog.Logger) *API {
 	mux.HandleFunc("GET /api/pool/prices", a.admin(a.listPrices))
 	mux.HandleFunc("PUT /api/pool/prices", a.write(a.admin(a.replacePrices)))
 	mux.HandleFunc("GET /api/pool/cost", a.admin(a.cost))
+	// 视频套餐水位：只读 LanguTV 的 .data/video-quota.json（D-020 / D-024）
+	mux.HandleFunc("GET /api/pool/video-quota", a.admin(a.videoQuota))
 	// sandbox guardrails
 	mux.HandleFunc("GET /api/pool/trash", a.admin(a.listTrash))
 	mux.HandleFunc("POST /api/pool/trash/{kind}/{id}/restore", a.write(a.admin(a.restoreAsset)))
@@ -748,6 +750,12 @@ func (a *API) cost(w http.ResponseWriter, r *http.Request) {
 		Days:    httpx.ParseIntParam(r, "days", 30),
 		GroupBy: query.Get("groupBy"),
 	}))
+}
+
+// videoQuota: GET /api/pool/video-quota —— LanguTV 月度视频账本（AFP / Credits）
+// 加上治理台台账里本月的视频调用量；账本只读，扣减在 LanguTV 闸门里闭环。
+func (a *API) videoQuota(w http.ResponseWriter, r *http.Request) {
+	httpx.OK(w, a.mod.VideoQuota())
 }
 
 func (a *API) listTrash(w http.ResponseWriter, r *http.Request) {

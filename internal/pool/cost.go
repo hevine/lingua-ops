@@ -177,7 +177,7 @@ func (m *Module) CostReport(q CostQuery) CostReport {
 		case "modality":
 			key = modalityByLine[record.KeyID]
 			if key == "" {
-				key = inferModality(unit)
+				key = inferModality(unit, record.Kind)
 			}
 		default:
 			key = record.Node
@@ -408,7 +408,12 @@ func imageWatermarks(
 	return out
 }
 
-func inferModality(unit string) string {
+// inferModality 先看调用方标注的 Kind：视频和 TTS 都用 unit=second，
+// 只按单位推断会把视频算进 TTS（按类型分组时尤其明显）。
+func inferModality(unit, kind string) string {
+	if kind == "video" {
+		return ModalityVideo
+	}
 	switch unit {
 	case "image":
 		return ModalityImage

@@ -9,7 +9,7 @@ import { CanvasRenderer } from 'echarts/renderers'
 import type { ComposeOption } from 'echarts/core'
 import { Button, Select } from '@waiyubaodian/ui-kit'
 import { api, ApiError } from '../api/client'
-import type { LangutvCostReport } from '../api/types'
+import type { LangutvCostReport, VideoQuotaAccount, VideoQuotaReport } from '../api/types'
 import { useLive } from '../hooks/useLive'
 import { Icon } from '../components/Icons'
 import { Panel, SectionHead } from '../components/Glass'
@@ -81,11 +81,36 @@ function quotaText(summary: LangutvCostReport['summary']): string {
   if (summary.quotaTokens > 0) parts.push(summary.quotaTokens >= 1_000_000
     ? `${(summary.quotaTokens / 1_000_000).toFixed(2)}M tokens`
     : `${fmt(summary.quotaTokens)} tokens`)
-  const units: Record<string, string> = { image: '张', char: '字符', second: '秒', minute: '分钟' }
+  // video-token 只出现在历史记录里（新上报已改 unit=second），仍给它一个可读标签
+  const units: Record<string, string> = { image: '张', char: '字符', second: '秒', minute: '分钟', 'video-token': '视频 token' }
   for (const [unit, amount] of Object.entries(summary.quotaUnits ?? {})) {
     parts.push(`${fmt(amount)} ${units[unit] ?? unit}`)
   }
   return parts.length ? parts.join(' + ') : '—'
+}
+
+/** 一条套餐水位：已用 / 上限（limit=0 表示不设闸门）+ 百分比条 */
+function QuotaWatermark({ label, account }: { label: string; account: VideoQuotaAccount }) {
+  const hasLimit = account.limit > 0
+  const percent = hasLimit ? Math.min(100, Math.round((account.used / account.limit) * 100)) : 0
+  const remaining = hasLimit ? Math.max(0, account.limit - account.used) : 0
+  return (
+    <div style={{ marginBottom: 14 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, color: 'var(--ink-3)' }}>
+        <span>{label}</span>
+        <span>
+          已用 {fmt(account.used)} / {hasLimit ? `${fmt(account.limit)} ${account.unit}` : `不限 ${account.unit}`}
+          {hasLimit ? ` · 剩余 ${fmt(remaining)}` : ''}
+        </span>
+      </div>
+      <div style={{ height: 8, borderRadius: 999, background: 'var(--line, #e8eef5)', marginTop: 6 }}>
+        <div style={{ width: `${percent}%`, height: '100%', borderRadius: 999, background: percent >= 90 ? '#d64545' : 'var(--accent, #3b82f6)' }} />
+      </div>
+      <div style={{ fontSize: 11, color: 'var(--ink-3)', marginTop: 4 }}>
+        {hasLimit ? `已用 ${percent}%` : '未设月度闸门（用多少记多少）'}
+      </div>
+    </div>
+  )
 }
 
 export default function LangutvCost() {
@@ -94,6 +119,7 @@ export default function LangutvCost() {
   const [groupBy, setGroupBy] = useState('node')
   const [report, setReport] = useState<LangutvCostReport | null>(null)
   const [loading, setLoading] = useState(false)
+  const [videoQuota, setVideoQuota] = useState<VideoQuotaReport | null>(null)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -106,7 +132,22 @@ export default function LangutvCost() {
     }
   }, [days, groupBy, pushToast])
 
+  const loadQuota = useCallback(async () => {
+    try {
+      setVideoQuota(await api.poolVideoQuota())
+    } catch {
+      /* 视频账本读不到不打扰主成本面板：保留上次结果，面板自己显示原因 */
+    }
+  }, [])
+
   useEffect(() => { void load() }, [load])
+
+  // 账本是 LanguTV 的本地 JSON：15 秒轮询一次，生成完片段就能看到水位变化
+  useEffect(() => {
+    void loadQuota()
+    const timer = window.setInterval(() => { void loadQuota() }, 15_000)
+    return () => window.clearInterval(timer)
+  }, [loadQuota])
 
   const axis = useMemo(() => ({
     axisLine: { lineStyle: { color: cssVar('--line', '#d9e2ec') } },
@@ -242,6 +283,44 @@ export default function LangutvCost() {
           )}
         </Panel>
       </div>
+
+      <Panel>
+        <SectionHead
+          title="视频额度水位"
+          sub="只读 LanguTV 的 .data/video-quota.json · AFP = 火山 Agent Plan 燃料，Credits = 千问 Essential 额度"
+          right={<span style={{ fontSize: 11, color: 'var(--ink-3)' }}>{videoQuota?.month ? `账期 ${videoQuota.month} · 15s 自动刷新` : '15s 自动刷新'}</span>}
+        />
+        {videoQuota?.configured ? (
+          <div style={{ padding: 4 }}>
+            {videoQuota.seedance && <QuotaWatermark label="Seedance（火山方舟）" account={videoQuota.seedance} />}
+            {videoQuota.qwen && <QuotaWatermark label="千问 万相 3.0（百炼 Essential）" account={videoQuota.qwen} />}
+            <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', fontSize: 12, color: 'var(--ink-3)', marginTop: 4 }}>
+              <span>本月台账：{fmt(videoQuota.calls)} 次调用 · 共 {fmt(videoQuota.seconds)} 秒</span>
+              {videoQuota.updatedAt && <span>账本更新于 {videoQuota.updatedAt.replace('T', ' ').slice(0, 19)}</span>}
+            </div>
+            {videoQuota.byModel.length > 0 && (
+              <div style={{ marginTop: 12 }}>
+                <div style={{ ...detailRow, gridTemplateColumns: '2fr 1fr 1fr', color: 'var(--ink-3)', fontWeight: 600 }}>
+                  <span>模型</span>
+                  <span style={{ textAlign: 'right' }}>调用次数</span>
+                  <span style={{ textAlign: 'right' }}>计费秒数</span>
+                </div>
+                {videoQuota.byModel.map((row) => (
+                  <div key={row.model} style={{ ...detailRow, gridTemplateColumns: '2fr 1fr 1fr' }}>
+                    <span>{row.model}</span>
+                    <span style={{ textAlign: 'right' }}>{fmt(row.calls)}</span>
+                    <span style={{ textAlign: 'right' }}>{fmt(row.seconds)} 秒</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        ) : (
+          <div style={{ padding: 16, color: 'var(--ink-3)', fontSize: 12 }}>
+            {videoQuota?.reason ?? '正在读取 LanguTV 的视频账本…'}
+          </div>
+        )}
+      </Panel>
 
       <Panel>
         <SectionHead title="成本明细" sub="同一行同时给出等价成本、额度消耗与调用次数" />

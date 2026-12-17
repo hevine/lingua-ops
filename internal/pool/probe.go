@@ -132,7 +132,11 @@ func runProbe(c Candidate, generate bool, now time.Time) TestResult {
 		ok, summary = probeKeyOnly(c)
 		summary += "（reranker 探针只校验 Key 与模型可达性）"
 	default: // llm / omni / legacy
-		ok, summary = probeChat(c)
+		if isResponsesAPI(c) {
+			ok, summary = probeResponses(c)
+		} else {
+			ok, summary = probeChat(c)
+		}
 	}
 	result.OK = ok
 	result.Summary = summary
@@ -313,6 +317,66 @@ func probeChat(c Candidate) (bool, string) {
 		return false, failSummary(status, body, nil)
 	}
 	return true, "200 · chat 探针通过（max_tokens=1）"
+}
+
+// isResponsesAPI reports whether a line opts into the Response API
+// (/responses) instead of /chat/completions. 翻译模型（如
+// doubao-seed-translation-250915）不接受 chat 端点，只走 /responses；
+// params.api="responses" 或 params.path="/responses" 任一即命中。
+func isResponsesAPI(c Candidate) bool {
+	if c.Params == nil {
+		return false
+	}
+	if api, _ := c.Params["api"].(string); strings.EqualFold(api, "responses") {
+		return true
+	}
+	if p, _ := c.Params["path"].(string); strings.TrimSuffix(p, "/") == "/responses" {
+		return true
+	}
+	return false
+}
+
+// probeResponses：走 Response API 的最便宜调用。翻译模型必须带
+// translation_options（input 为对象数组，纯字符串会被 400 拒绝）。
+func probeResponses(c Candidate) (bool, string) {
+	payload := map[string]any{"model": c.Model}
+	if strings.Contains(strings.ToLower(c.Model), "translation") {
+		payload["input"] = []map[string]any{{
+			"role": "user",
+			"content": []map[string]any{{
+				"type":                "input_text",
+				"text":                "你好",
+				"translation_options": map[string]any{"source_language": "zh", "target_language": "en"},
+			}},
+		}}
+	} else {
+		payload["input"] = "ping"
+		payload["max_output_tokens"] = 16
+	}
+	status, body, err := postJSON(strings.TrimRight(c.BaseURL, "/")+"/responses", c.APIKey, payload)
+	if err != nil {
+		return false, failSummary(0, body, err)
+	}
+	if status != 200 {
+		return false, failSummary(status, body, nil)
+	}
+	var out struct {
+		Output []struct {
+			Content []struct {
+				Text string `json:"text"`
+			} `json:"content"`
+		} `json:"output"`
+	}
+	if json.Unmarshal(body, &out) == nil {
+		for _, o := range out.Output {
+			for _, ct := range o.Content {
+				if text := strings.TrimSpace(ct.Text); text != "" {
+					return true, fmt.Sprintf("200 · responses 探针通过（%s）", trimBody([]byte(text), 40))
+				}
+			}
+		}
+	}
+	return true, "200 · responses 探针通过"
 }
 
 func probeEmbedding(c Candidate) (bool, string) {

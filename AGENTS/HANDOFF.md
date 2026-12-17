@@ -50,6 +50,29 @@ git worktree add ../proj-qoder -b refactor/T-002-export-layer
 
 ## 交接卡
 
+### [C-006] 视频接入成本：视频额度水位 + 上报口径改 second
+- 状态：已交付（本机 8787 已上线，待真机生成片段后验收水位变化）
+- 上游：用户 → 下游：Trae
+- 分支 / 工作区：lingua-ops `main` 工作区（未提交，叠加在既有未提交改动之上）；LanguTV `feat/M-001-video-core`
+- 契约
+  - 范围：
+    1. 新增 `GET /api/pool/video-quota`：只读 LanguTV `.data/video-quota.json`（v1 平铺 / v2 双账本兼容），返回 Seedance AFP 与千问 Credits 的 used/limit，并叠加本月台账里 kind=video 的调用次数、计费秒数与按模型明细
+    2. 「LanguTV 成本管理」页新增「视频额度水位」面板：两条水位条 + 本月调用/秒数 + 按模型表，15s 自动刷新
+    3. LanguTV 视频用量上报口径 `unit=video-token` → `unit=second`（amount=上游计费秒），与套餐闸门计价单位对齐；`inferModality` 优先看 kind=video，避免视频秒数被归进 TTS
+  - 边界：不做人民币折算（用户选择只看套餐水位）；治理台不参与扣减，闸门仍在 LanguTV；不新增上报协议
+  - 接口 / 数据口径：`GET /api/pool/video-quota` → `{configured, month, updatedAt, seedance:{used,limit,unit}, qwen, calls, seconds, byModel[]}`；账本路径由 registry 的 languageTV.cwd 推导，`LANGUTV_DATA_DIR` 可覆盖
+  - 验收标准：v1 账本 qwen=null、v2 双账本正确；沙箱/跨月/非视频记录不进统计；页面面板显示水位与本月台账
+- 交付物
+  - 改动文件：lingua-ops `internal/pool/videoquota.go`（新增）、`internal/pool/videoquota_test.go`（新增）、`internal/pool/api.go`、`internal/pool/cost.go`、`web/src/api/types.ts`、`web/src/api/client.ts`、`web/src/pages/LangutvCost.tsx`、`internal/webui/dist`（重建）；LanguTV `server/src/services/poolRemote.ts`、`server/src/services/videoLoop.ts`、`scripts/check-video-quota.ts`
+  - 证据：
+    - `go vet ./internal/pool/` 通过；`go build ./...` 通过；`go test ./internal/pool/` ok（新增 5 例：v1 / v2 / 缺文件 / 月度聚合 / 模态归属）
+    - `web npm run build`（tsc --noEmit + vite）通过；LanguTV `npm run typecheck` 0 error；`npm run check:videoquota` 19 项通过（含「上报 unit=second amount=秒数」）
+    - 线上 8787 重启后 `GET /api/pool/video-quota` 返回 `configured:true, seedance:{used:0,limit:30000,unit:AFP}, qwen:null`（磁盘当前仍是 v1，LanguTV 首次写入后升级 v2）
+- 备注（坑、待确认项）：
+  - 本机还没有真实视频生成记录（`video-quota.json` usedAfp=0、项目里 0 条片段），面板先显示水位与空台账
+  - 历史 `video-token` 记录（若有）只计调用次数、不计秒数；前端单位映射保留了可读标签
+  - 两个仓库的改动都未提交
+
 ### [P1-POOL] 模型池多模态调度接入（TTS 池化 / ASR 逐词对齐 / vision 收编 omni）
 - 状态：已交付（待 review 后重启上线；数据侧「非 llm 模态热备去重」仍待清理）
 - 上游：用户（「⑤⑥④ 全部一次做完」）→ 下游：Trae（已完成）
