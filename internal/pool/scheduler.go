@@ -837,6 +837,8 @@ func (m *Module) MarkSuccess(keyID string) error {
 			line.SuccessCount++
 			line.LastUsedAt = &now
 			line.LastError, line.LastErrorAt = "", nil
+			// 出过内容 = 额度现在是通的：标签上的额度标记与人工停用一起恢复
+			m.restoreQuotaParkLocked(line)
 			line.UpdatedAt = now
 		}
 	})
@@ -946,6 +948,12 @@ func (m *Module) MarkFailure(keyID string, info FailureInfo) error {
 				line.LastErrorAt = &now
 				if info.Raw != "" {
 					line.LastRawError = info.Raw
+				}
+				// 额度用尽：标签挂上停用标记，面板上一眼看出这条线为什么不出货。
+				// 只标真正失败的那条：同桶兄弟虽然被带着冷却，但它们没报过错。
+				if info.Kind == "quota" {
+					line.Label = markQuotaParked(line.Label)
+					m.auditLocked("mark-quota-park", KindLine, line.ID, line.Label, map[string]any{"label": line.Label})
 				}
 			}
 			line.UpdatedAt = now
