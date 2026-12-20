@@ -50,6 +50,43 @@ git worktree add ../proj-qoder -b refactor/T-002-export-layer
 
 ## 交接卡
 
+### [C-008] 额度停用标记自动跟随线路状态：qwen4-35b-a3b / qwen3.5-ocr 已实测恢复
+- 状态：已交付（新代码已上线：二进制已重建、8787 已重启；两条线探针实测自动恢复），待用户面板确认
+- 上游：用户拍板「qwen4-35b-a3b 可以恢复启用；标签应该随着线路走，出过内容就该恢复启用」→ 下游：用户 / 面板验收
+- 分支 / 工作区：`main`（未提交，叠加既有未提交改动之上）
+- 契约
+  - 范围：①标签上的「额度已耗尽」标记由治理台自动维护，不再是人手写死的静态文字；②线路真的出过内容（真实调用成功或探针通过）就摘掉标记并恢复启用；③额度类失败自动挂标记
+  - 边界：不改调度排序 / 冷却时长 / 失败分类算法；不自动停用线路（停用仍由人做，避免额度误判让线路消失）；热备线路（standby）不自动启用
+  - 接口 / 数据口径：新增 `internal/pool/quotapark.go`：`quotaParkMark`（【额度已耗尽，待续额度/换模型】）、`restoreQuotaLabel`（只摘末尾的额度类【…】）、`markQuotaParked`、`(*Module).restoreQuotaParkLocked`；`MarkSuccess` 与 `TestLine` 探针通过都走恢复；`MarkFailure(kind=quota)` 给报错线挂标记；审计动作 `restore-quota-park` / `mark-quota-park`
+  - 验收标准：`go vet ./...` 干净；`go test ./...` 全绿（新增 7 条）；线上探针实测两条线标签与启用状态自动恢复；`GET /api/pool/dispatch`（balanced）重新出现这两条线
+- 交付物
+  - 改动文件：internal/pool/quotapark.go（新增）、internal/pool/quotapark_test.go（新增）、internal/pool/scheduler.go、internal/pool/probe.go
+  - 证据：①`go vet ./...` 干净、`go test ./...` 全绿（internal/pool ok 2.038s），新增用例覆盖：只摘额度类标记 / 标记幂等 / 额度失败挂标记→成功恢复 / 停用线成功后恢复启用 / 热备线不被启用 / 同桶兄弟不挂标记 / 探针通过即恢复；②线上实测：`POST /api/pool/lines/3fd308ed…/test` → 200 · chat 探针通过（497ms）→ 该线标签从「qwen4-35b-a3b 【免费额度已耗尽，待续额度/换模型】」变回「qwen4-35b-a3b」、`enabled=true`、`cooldownUntil=null`、`failCount=0`、`lastError` 清空；同法恢复 `c19ce2f0`（百炼 qwen3.5-ocr，探针 166ms 通过）；③审计 `data/pool/audit.jsonl` 新增 `{"action":"restore-quota-park","id":"3fd308ed-…","label":"qwen4-35b-a3b"}`；④`GET /api/pool/dispatch?profile=balanced` 两条线重新出现在候选里（第 2 / 第 7 位）
+- 备注（坑、待确认项）：
+  - 停用的线路不会被调度，所以它没机会「自己」证明自己活了——探针是唯一的自愈入口。这也是 C-007 里「按标签停用」之后必须靠探针或人工才能翻案的原因。
+  - 探针通过的线路会被自动启用。若运营本意是长期停用它（比如成本考虑），要先把标签上的额度标记摘掉，否则下次成功又会被恢复。
+  - 额度类失败只给**真正报错的那条线**挂标签：同桶兄弟被带着冷却，但它们没报过错，不该被说成「额度已耗尽」。
+  - `qwen4-max`（aliyun-bailian，真正报 403 的那条）仍由治理台自动判 `exhausted`、冷却到 2026-12-21 00:00；它没有标签标记，冷却一过自动回 ready，不需要人工干预。
+  - 治理台 `.env` 的 `APP_API_TOKEN` 为空 → 管理接口无鉴权（本机任何进程都能改模型池）；未处理，等用户定。
+
+### [C-007] 停用「标签写耗尽、实际仍在下发」的线路：qwen4-35b-a3b 下线，全池核对归零
+- 状态：已交付（治理台数据变更 + 三画像下发核对），待用户在面板确认观感
+- 上游：studio 报障（「线路失败：模型接口返回 403：Free quota exhausted…」）+ 用户拍板「去治理台停用那条线」→ 下游：用户 / 面板验收
+- 分支 / 工作区：`main`（未提交；本次只动池数据，Go 代码一行没改）
+- 契约
+  - 范围：①停用标着「免费额度已耗尽，待续额度/换模型」却仍被下发的线路；②核对全池不再有「标签写耗尽但仍 enabled+ready」的线；③把「真正报 403 的那条线」的处置结论写清
+  - 边界：不改治理台的调度 / 冷却 / 失败分类算法；不删线路记录（保留现场，随时改回 enabled=true）；不动其它线的优先级与额度账本
+  - 接口 / 数据口径：走治理台管理 API `PATCH /api/pool/lines/{id}`（写操作，落 `data/pool/pool-state.json` + `data/pool/audit.jsonl` 审计），不手改 JSON 文件
+  - 验收标准：①该线 `enabled=false` 且落盘；②`GET /api/pool/dispatch`（balanced / interactive / long-output）三个画像的候选里都查不到 qwen4-35b-a3b；③审计日志有一条 patch 记录
+- 交付物
+  - 改动文件：data/pool/pool-state.json（经管理 API 写入）；data/pool/audit.jsonl（新增 1 条 patch 审计）
+  - 证据：①PATCH 返回 `{"id":"3fd308ed-…","label":"qwen4-35b-a3b 【免费额度已耗尽，待续额度/换模型】","enabled":false}`；②三画像 dispatch 命中 qwen4-35b-a3b = 0，候选首位变为 GLM-4-Flash；③audit.jsonl 记录 `2026-12-20T09:36:50 patch lines 3fd308ed-…`；④全池扫描：标签含「已耗尽 / 额度用尽」的 2 条线（qwen3.5-ocr、qwen4-35b-a3b）现已全部 `enabled=false`，「仍 enabled 且 ready」的 0 条
+- 备注（坑、待确认项）：
+  - **标签 ≠ 停用**：这条线只是标签写了「免费额度已耗尽」，`status` 仍是 ready、`enabled` 仍是 true，所以调度照旧每次下发它——这才是「以为停了、其实还在跑」的根因。真正的停线只有两种：`enabled=false`（人工下线）或 `status=exhausted`（失败上报自动置位）。
+  - **真正报 403 的是另一条**：`qwen4-max`（aliyun-bailian，走 maas 聚合端点，背后是 Google 免费档）。治理台已自动判成 quota → `status=exhausted`、冷却到 2026-12-21 00:00（Google 免费档每天重置，之后会再被下发一次；仍 403 会再次自动停线）。这条无需手工干预。
+  - **待用户确认**：qwen4-35b-a3b 在 12-19 11:53 实际出过内容（studio 侧 llm-calls.jsonl 有一条 ok），说明标签可能已过期（额度后来恢复过）。本次按「标签已耗尽」的判断先下线；要恢复发一次 `PATCH {"enabled":true}` 即可。
+  - **建议（未做，需另开任务）**：面板上「标签」与「停用」是两件事，建议加「按标签批量停用」的动作，或在标签写「已耗尽」时直接置 status=exhausted，避免再出现「以为停了其实还在跑」。
+
 ### [C-006] 视频接入成本：视频额度水位 + 上报口径改 second
 - 状态：已交付（本机 8787 已上线，待真机生成片段后验收水位变化）
 - 上游：用户 → 下游：Trae

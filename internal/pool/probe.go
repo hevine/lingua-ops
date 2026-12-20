@@ -78,6 +78,15 @@ func (m *Module) TestLine(id string, generate bool) (TestResult, error) {
 			if s.Lines[i].ID == id {
 				stored := result
 				s.Lines[i].LastTest = &stored
+				// 探针通了 = 上游此刻是通的：额度标记、人工停用、冷却一起恢复。
+				// 停用的线路平时不会被调度，只有探针能给它翻案的机会。
+				if result.OK {
+					m.restoreQuotaParkLocked(&s.Lines[i])
+					s.Lines[i].Status = StatusReady
+					s.Lines[i].CooldownUntil = nil
+					s.Lines[i].FailCount = 0
+					s.Lines[i].LastError, s.Lines[i].LastErrorAt = "", nil
+				}
 				s.Lines[i].UpdatedAt = time.Now()
 			}
 		}
