@@ -74,9 +74,9 @@ func TestReportRejectsLineOutsideLease(t *testing.T) {
 	now := time.Now()
 	m.state.Lines = []Line{
 		{ID: "L1", ProviderID: "xiaomi-mimo", Model: "mimo-v2.6-flash", Modality: ModalityLLM,
-			KeyCipher: Seal(m.key, "sk-1"), KeyFingerprint: "fp-1", Priority: 10, Enabled: true, Status: StatusReady, CreatedAt: now},
+			Billing: testFreeProof(), KeyCipher: Seal(m.key, "sk-1"), KeyFingerprint: "fp-1", Priority: 10, Enabled: true, Status: StatusReady, CreatedAt: now},
 		{ID: "L2", ProviderID: "xiaomi-mimo", Model: "mimo-v2.6-pro", Modality: ModalityLLM,
-			KeyCipher: Seal(m.key, "sk-2"), KeyFingerprint: "fp-2", Priority: 20, Enabled: true, Status: StatusReady, CreatedAt: now},
+			Billing: testFreeProof(), KeyCipher: Seal(m.key, "sk-2"), KeyFingerprint: "fp-2", Priority: 20, Enabled: true, Status: StatusReady, CreatedAt: now},
 	}
 	api := NewAPI(m, "", nil)
 

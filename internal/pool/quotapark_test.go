@@ -161,7 +161,7 @@ func TestProbeSuccessRestoresParkedLine(t *testing.T) {
 	now := time.Now()
 	m.state.Lines = []Line{{
 		ID: "L1", ProviderID: "qwen-ai", Model: "qwen4-35b-a3b", BaseURL: srv.URL,
-		KeyCipher: Seal(m.key, "sk-1"), Priority: 10, Enabled: false, Status: StatusExhausted,
+		Billing: testFreeProof(), KeyCipher: Seal(m.key, "sk-1"), Priority: 10, Enabled: false, Status: StatusExhausted,
 		Label: "qwen4-35b-a3b 【免费额度已耗尽，待续额度/换模型】", CreatedAt: now,
 	}}
 	res, err := m.TestLine("L1", false)

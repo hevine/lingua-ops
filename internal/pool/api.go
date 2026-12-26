@@ -32,6 +32,7 @@ const dispatchTTL = 60 * time.Second
 type EventSink func(eventType, severity, message string)
 
 type API struct {
+	groups   routeGroups
 	mod      *Module
 	apiToken string
 	logger   *slog.Logger
@@ -76,6 +77,7 @@ func NewAPI(mod *Module, apiToken string, logger *slog.Logger) *API {
 	a := &API{mod: mod, apiToken: apiToken, logger: logger, mux: http.NewServeMux()}
 
 	mux := a.mux
+	mux.HandleFunc("POST /api/pool/relay/stream", a.relay)
 
 	// project endpoints
 	mux.HandleFunc("GET /api/pool/dispatch", a.dispatch)
@@ -224,7 +226,28 @@ func (a *API) dispatch(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	lines, stopped, fellBack := a.mod.DispatchForProject(project, profile, exclude, modality)
+	mt := modality == ModalityLLM && r.URL.Query().Get("routeGroup") == "mt-translate"
+	lines, stopped, fellBack := a.mod.dispatchGroup(project, profile, exclude, modality, mt)
+	if (modality == ModalityImage || modality == ModalityVideo) && r.URL.Query().Get("mediaTokenUsage") != "1" {
+		filtered := lines[:0]
+		for _, line := range lines {
+			if line.Billing == nil || line.Billing.PackUnit != "token" {
+				filtered = append(filtered, line)
+			}
+		}
+		lines = filtered
+	}
+	group := r.URL.Query().Get("routeGroup")
+	ranked, broken := false, false
+	if group != "" && len(group) <= 64 && (modality == ModalityLLM || modality == ModalityImage) {
+		lines, broken = a.groups.rank(project.ID, group, r.URL.Query().Get("pinnedLineId"), lines, time.Now())
+		ranked = true
+	}
+	for i := range lines {
+		if lines[i].EgressMode == "via-governance" {
+			lines[i].APIKey = ""
+		}
+	}
 	lease := newLeaseID()
 	// 把这次下发的线路集合记进租约：后续 usage / failure 只能上报其中的线路，
 	// 防止一个调用方（或写错的客户端）改到别人的线路状态。
@@ -253,11 +276,11 @@ func (a *API) dispatch(w http.ResponseWriter, r *http.Request) {
 	// 手里的线路能否承担视觉任务，不再静默拿文本模型去打。
 	httpx.OK(w, map[string]any{
 		"lines":         lines,
-		"stoppedModels": stopped,
-		"leaseId":       lease,
-		"ttlMs":         dispatchTTL.Milliseconds(),
-		"retryAfterMs":  retryAfterMs,
-		"fellBack":      fellBack,
+		"stoppedModels": stopped, "ranked": ranked, "affinityBroken": broken,
+		"leaseId":      lease,
+		"ttlMs":        dispatchTTL.Milliseconds(),
+		"retryAfterMs": retryAfterMs,
+		"fellBack":     fellBack,
 	})
 }
 
@@ -324,7 +347,11 @@ func (a *API) usage(w http.ResponseWriter, r *http.Request) {
 	}
 	// 沙箱调用只记账不碰生产线路状态：不清冷却、不加成功计数。
 	if !project.Sandbox && req.OK && req.KeyID != "" {
-		_ = a.mod.MarkSuccess(req.KeyID)
+		if req.Unit == "token" && (req.Kind == "keyframe" || req.Kind == "video") && req.CompletionTokens+req.PromptTokens <= 0 {
+			_ = a.mod.MarkFailure(req.KeyID, FailureInfo{Kind: "missing-meter", CooldownMs: 86400000, Message: "上游未返回媒体 token 用量，暂停自动调度并核对余量"})
+		} else {
+			_ = a.mod.MarkSuccess(req.KeyID)
+		}
 	}
 	httpx.OK(w, map[string]any{"accepted": true})
 }
@@ -389,8 +416,12 @@ func (a *API) failure(w http.ResponseWriter, r *http.Request) {
 			info.Message = req.Message
 		}
 	}
-	// 冷却上限 24h：避免调用方误传超大值把线路长期锁死。
-	if info.CooldownMs > 24*3600_000 {
+	if freeExhausted(req.Status, req.Raw+req.Message) {
+		info = ClassifyFailure(req.Status, req.Raw+req.Message, time.Now())
+	} // 冷却上限 24h：避免调用方误传超大值把线路长期锁死。
+	if req.Status == 402 || strings.Contains(req.Message, "SetLimitExceeded") {
+		info = ClassifyFailure(req.Status, req.Message, time.Now())
+	} else if info.CooldownMs > 24*3600_000 {
 		info.CooldownMs = 24 * 3600_000
 	}
 	if info.Raw == "" {

@@ -170,6 +170,9 @@ func (m *Module) ApplyKeySlots(providerID string, input map[string]string, withS
 			}
 			slot := keySlotOf(line.Modality)
 			if k, ok := sealed[slot]; ok && line.KeyFingerprint != k.fingerprint {
+				if protected(*line) {
+					line.Billing = &BillingFunding{Mode: "payg-or-unknown"}
+				}
 				line.KeyCipher, line.KeyMasked, line.KeyFingerprint = k.cipher, k.masked, k.fingerprint
 				line.Status, line.CooldownUntil, line.FailCount = StatusReady, nil, 0
 				line.LastError, line.LastErrorAt = "", nil
@@ -187,6 +190,9 @@ func (m *Module) ApplyKeySlots(providerID string, input map[string]string, withS
 			if idx, ok := standbyFor[line.ID]; ok {
 				clone := &s.Lines[idx]
 				if clone.KeyFingerprint != standbyKey.fingerprint {
+					if protected(*clone) {
+						clone.Billing = &BillingFunding{Mode: "payg-or-unknown"}
+					}
 					clone.KeyCipher, clone.KeyMasked, clone.KeyFingerprint = standbyKey.cipher, standbyKey.masked, standbyKey.fingerprint
 					clone.Status, clone.CooldownUntil, clone.FailCount = StatusReady, nil, 0
 					clone.LastError, clone.LastErrorAt = "", nil

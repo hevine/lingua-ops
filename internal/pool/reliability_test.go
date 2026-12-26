@@ -18,8 +18,8 @@ func TestDispatchSkipsDisabledProvider(t *testing.T) {
 		{ID: "off", Enabled: false, KeyCipher: Seal(m.key, "sk-off")},
 	}
 	m.state.Lines = []Line{
-		{ID: "L1", ProviderID: "on", Model: "glm-4.5", Modality: ModalityLLM, Priority: 1, Enabled: true, Status: StatusReady, CreatedAt: now},
-		{ID: "L2", ProviderID: "off", Model: "glm-4.5", Modality: ModalityLLM, Priority: 2, Enabled: true, Status: StatusReady, CreatedAt: now},
+		{ID: "L1", ProviderID: "on", Billing: testFreeProof(), Model: "glm-4.5", Modality: ModalityLLM, Priority: 1, Enabled: true, Status: StatusReady, CreatedAt: now},
+		{ID: "L2", ProviderID: "off", Billing: testFreeProof(), Model: "glm-4.5", Modality: ModalityLLM, Priority: 2, Enabled: true, Status: StatusReady, CreatedAt: now},
 	}
 	lines, _, _ := m.DispatchForProject(Project{ID: "p", AllowDispatch: true}, ProfileBalanced, nil, ModalityLLM)
 	if len(lines) != 1 || lines[0].KeyID != "L1" {

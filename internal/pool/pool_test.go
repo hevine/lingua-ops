@@ -211,8 +211,8 @@ func TestDispatchStoppedModelExcludedAndReported(t *testing.T) {
 	m := newTestModule(t)
 	now := time.Now()
 	m.state.Lines = []Line{
-		{ID: "L1", ProviderID: "zhipu", Model: "glm-5.3-flash", KeyCipher: Seal(m.key, "sk-1"), Priority: 10, Enabled: true, Status: StatusReady, CreatedAt: now},
-		{ID: "L2", ProviderID: "zhipu", Model: "glm-normal", KeyCipher: Seal(m.key, "sk-2"), Priority: 20, Enabled: true, Status: StatusReady, CreatedAt: now},
+		{ID: "L1", ProviderID: "zhipu", Model: "glm-5.3-flash", Billing: testFreeProof(), KeyCipher: Seal(m.key, "sk-1"), Priority: 10, Enabled: true, Status: StatusReady, CreatedAt: now},
+		{ID: "L2", ProviderID: "zhipu", Model: "glm-normal", Billing: testFreeProof(), KeyCipher: Seal(m.key, "sk-2"), Priority: 20, Enabled: true, Status: StatusReady, CreatedAt: now},
 	}
 	// 唯一显式包已耗尽
 	m.state.Packs = []Pack{
@@ -234,8 +234,8 @@ func TestDispatchCooldownAndExcludeAndSuccess(t *testing.T) {
 	now := time.Now()
 	cooling := now.Add(5 * time.Minute)
 	m.state.Lines = []Line{
-		{ID: "L1", ProviderID: "zhipu", Model: "glm-a", KeyCipher: Seal(m.key, "sk-1"), Priority: 10, Enabled: true, Status: StatusCooling, CooldownUntil: &cooling, CreatedAt: now},
-		{ID: "L2", ProviderID: "zhipu", Model: "glm-b", KeyCipher: Seal(m.key, "sk-2"), Priority: 20, Enabled: true, Status: StatusReady, CreatedAt: now},
+		{ID: "L1", ProviderID: "zhipu", Model: "glm-a", Billing: testFreeProof(), KeyCipher: Seal(m.key, "sk-1"), Priority: 10, Enabled: true, Status: StatusCooling, CooldownUntil: &cooling, CreatedAt: now},
+		{ID: "L2", ProviderID: "zhipu", Model: "glm-b", Billing: testFreeProof(), KeyCipher: Seal(m.key, "sk-2"), Priority: 20, Enabled: true, Status: StatusReady, CreatedAt: now},
 	}
 	if lines, _, _ := m.Dispatch(ProfileBalanced, nil); len(lines) != 1 || lines[0].KeyID != "L2" {
 		t.Fatalf("冷却中的线路不应参与调度: %+v", lines)
@@ -317,7 +317,7 @@ func TestDispatchFollowsReorder(t *testing.T) {
 	m := newTestModule(t)
 	now := time.Now()
 	line := func(id string, priority int) Line {
-		return Line{ID: id, ProviderID: "zhipu", Model: "glm-" + strings.ToLower(id), KeyCipher: Seal(m.key, "sk-"+id), Priority: priority, Enabled: true, Status: StatusReady, CreatedAt: now}
+		return Line{ID: id, ProviderID: "zhipu", Model: "glm-" + strings.ToLower(id), Billing: testFreeProof(), KeyCipher: Seal(m.key, "sk-"+id), Priority: priority, Enabled: true, Status: StatusReady, CreatedAt: now}
 	}
 	// 刻意按与优先级相反的物理顺序写入切片
 	m.state.Lines = []Line{line("C", 30), line("B", 20), line("A", 10)}
@@ -344,7 +344,7 @@ func TestDispatchProfileRules(t *testing.T) {
 	m := newTestModule(t)
 	now := time.Now()
 	line := func(id, model string, priority int) Line {
-		return Line{ID: id, ProviderID: "zhipu", Model: model, KeyCipher: Seal(m.key, "sk-"+id), Priority: priority, Enabled: true, Status: StatusReady, CreatedAt: now}
+		return Line{ID: id, ProviderID: "zhipu", Model: model, Billing: testFreeProof(), KeyCipher: Seal(m.key, "sk-"+id), Priority: priority, Enabled: true, Status: StatusReady, CreatedAt: now}
 	}
 	// 优先级顺序：vision < always-thinking < flash 正常 < pro
 	m.state.Lines = []Line{
@@ -383,7 +383,7 @@ func TestDispatchVisionIncludesVisionCapableOmni(t *testing.T) {
 	m := newTestModule(t)
 	now := time.Now()
 	line := func(id, model, modality string, priority int) Line {
-		return Line{ID: id, ProviderID: "zhipu", Model: model, Modality: modality, KeyCipher: Seal(m.key, "sk-"+id), Priority: priority, Enabled: true, Status: StatusReady, CreatedAt: now}
+		return Line{ID: id, ProviderID: "zhipu", Model: model, Modality: modality, Billing: testFreeProof(), KeyCipher: Seal(m.key, "sk-"+id), Priority: priority, Enabled: true, Status: StatusReady, CreatedAt: now}
 	}
 	m.state.Lines = []Line{
 		line("V", "glm-4v-flash", ModalityLLM, 10),                 // 视觉专用 llm
@@ -428,7 +428,7 @@ func TestDispatchHTTPExposesFellBack(t *testing.T) {
 	now := time.Now()
 	// 池里只有一条视觉专用线路：vision 画像命中（不回落），interactive 筛空后回落文本。
 	m.state.Lines = []Line{{
-		ID: "V1", ProviderID: "zhipu", Model: "glm-4v-flash", KeyCipher: Seal(m.key, "sk-V1"),
+		ID: "V1", ProviderID: "zhipu", Model: "glm-4v-flash", Billing: testFreeProof(), KeyCipher: Seal(m.key, "sk-V1"),
 		Priority: 10, Enabled: true, Status: StatusReady, CreatedAt: now,
 	}}
 	api := NewAPI(m, "", nil)
@@ -477,7 +477,7 @@ func TestDispatchHTTPAllowsTTSModality(t *testing.T) {
 	line := func(id, model, modality string, priority int) Line {
 		return Line{
 			ID: id, ProviderID: "xiaomi-mimo", Model: model, Modality: modality,
-			BaseURL: "https://api.xiaomimimo.com/v1", KeyCipher: Seal(m.key, "sk-"+id),
+			BaseURL: "https://api.xiaomimimo.com/v1", Billing: testFreeProof(), KeyCipher: Seal(m.key, "sk-"+id),
 			Priority: priority, Enabled: true, Status: StatusReady, CreatedAt: now,
 		}
 	}
@@ -812,7 +812,7 @@ func TestDispatchProjectIsolation(t *testing.T) {
 	makeLine := func(id, model string, sandbox bool) Line {
 		return Line{
 			ID: id, Label: id, ProviderID: "zhipu", Model: model,
-			KeyCipher: Seal(m.key, "sk-"+id), Modality: ModalityLLM,
+			Billing: testFreeProof(), KeyCipher: Seal(m.key, "sk-"+id), Modality: ModalityLLM,
 			Enabled: true, Status: StatusReady, Sandbox: sandbox,
 			CreatedAt: now, UpdatedAt: now,
 		}
@@ -1140,10 +1140,10 @@ func TestNonLLMLinesExcludedFromDispatch(t *testing.T) {
 	m := newTestModule(t)
 	now := time.Now()
 	m.state.Lines = []Line{
-		{ID: "chat", ProviderID: "zhipu", Model: "glm-a", Modality: ModalityLLM, KeyCipher: Seal(m.key, "k1"), Priority: 10, Enabled: true, Status: StatusReady, CreatedAt: now},
-		{ID: "embed", ProviderID: "zhipu", Model: "Doubao-embedding", Modality: ModalityEmbedding, KeyCipher: Seal(m.key, "k2"), Priority: 20, Enabled: true, Status: StatusReady, CreatedAt: now},
-		{ID: "tts", ProviderID: "volcano-ark", Model: "Doubao-Seed-TTS-3.0", Modality: ModalityTTS, KeyCipher: Seal(m.key, "k3"), Priority: 30, Enabled: true, Status: StatusReady, CreatedAt: now},
-		{ID: "legacy", ProviderID: "zhipu", Model: "glm-b", KeyCipher: Seal(m.key, "k4"), Priority: 40, Enabled: true, Status: StatusReady, CreatedAt: now}, // 无 modality = llm
+		{ID: "chat", ProviderID: "zhipu", Model: "glm-a", Modality: ModalityLLM, Billing: testFreeProof(), KeyCipher: Seal(m.key, "k1"), Priority: 10, Enabled: true, Status: StatusReady, CreatedAt: now},
+		{ID: "embed", ProviderID: "zhipu", Model: "Doubao-embedding", Modality: ModalityEmbedding, Billing: testFreeProof(), KeyCipher: Seal(m.key, "k2"), Priority: 20, Enabled: true, Status: StatusReady, CreatedAt: now},
+		{ID: "tts", ProviderID: "volcano-ark", Model: "Doubao-Seed-TTS-3.0", Modality: ModalityTTS, Billing: testFreeProof(), KeyCipher: Seal(m.key, "k3"), Priority: 30, Enabled: true, Status: StatusReady, CreatedAt: now},
+		{ID: "legacy", ProviderID: "zhipu", Model: "glm-b", Billing: testFreeProof(), KeyCipher: Seal(m.key, "k4"), Priority: 40, Enabled: true, Status: StatusReady, CreatedAt: now}, // 无 modality = llm
 	}
 	q, _, _ := m.Dispatch(ProfileBalanced, nil)
 	if len(q) != 2 || q[0].KeyID != "chat" || q[1].KeyID != "legacy" {
@@ -1316,9 +1316,9 @@ func TestDispatchImageModality(t *testing.T) {
 	now := time.Now()
 	m.state.Lines = []Line{
 		{ID: "IMG", ProviderID: "ark", Model: "doubao-seedream-5-0-flash-260915", Modality: ModalityImage,
-			KeyCipher: Seal(m.key, "sk-img"), Priority: 10, Enabled: true, Status: StatusReady, CreatedAt: now,
+			Billing: testFreeProof(), KeyCipher: Seal(m.key, "sk-img"), Priority: 10, Enabled: true, Status: StatusReady, CreatedAt: now,
 			Params: map[string]any{"protocol": "ark", "sizeMode": "tier"}},
-		{ID: "L1", ProviderID: "zhipu", Model: "glm-a", KeyCipher: Seal(m.key, "sk-1"), Priority: 20, Enabled: true, Status: StatusReady, CreatedAt: now},
+		{ID: "L1", ProviderID: "zhipu", Model: "glm-a", Billing: testFreeProof(), KeyCipher: Seal(m.key, "sk-1"), Priority: 20, Enabled: true, Status: StatusReady, CreatedAt: now},
 	}
 
 	lines, _, _ := m.DispatchForProject(Project{ID: "p", AllowDispatch: true}, ProfileBalanced, nil, ModalityImage)

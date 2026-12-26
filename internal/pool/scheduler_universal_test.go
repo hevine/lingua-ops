@@ -56,7 +56,7 @@ func TestMarkFailureCoolsWholeBucket(t *testing.T) {
 	now := time.Now()
 	line := func(id, model string) Line {
 		// 不写 KeyCipher：走平台统一 Key，也就是同一个账号
-		return Line{ID: id, ProviderID: "qiniu", Model: model, BaseURL: "https://api.qnaigc.com/v1",
+		return Line{ID: id, ProviderID: "qiniu", Billing: testFreeProof(), Model: model, BaseURL: "https://api.qnaigc.com/v1",
 			Priority: 30, Enabled: true, Status: StatusReady, CreatedAt: now}
 	}
 	m.state.Providers = []Provider{{ID: "qiniu", Name: "七牛", BaseURL: "https://api.qnaigc.com/v1",
@@ -93,8 +93,8 @@ func TestMarkFailureModelErrorStaysOnLine(t *testing.T) {
 	now := time.Now()
 	m.state.Providers = []Provider{{ID: "qiniu", KeyCipher: Seal(m.key, "qn-shared"), KeyFingerprint: "fp-shared", Enabled: true}}
 	m.state.Lines = []Line{
-		{ID: "L1", ProviderID: "qiniu", Model: "ghost-model", Enabled: true, Status: StatusReady, CreatedAt: now},
-		{ID: "L2", ProviderID: "qiniu", Model: "qwen/qwen3.8-flash-next", Enabled: true, Status: StatusReady, CreatedAt: now},
+		{ID: "L1", ProviderID: "qiniu", Billing: testFreeProof(), Model: "ghost-model", Enabled: true, Status: StatusReady, CreatedAt: now},
+		{ID: "L2", ProviderID: "qiniu", Billing: testFreeProof(), Model: "qwen/qwen3.8-flash-next", Enabled: true, Status: StatusReady, CreatedAt: now},
 	}
 	if err := m.MarkFailure("L1", FailureInfo{Kind: "model", CooldownMs: 60_000, Message: "模型不存在（404）"}); err != nil {
 		t.Fatal(err)
@@ -110,8 +110,8 @@ func TestMarkFailureDoesNotCrossKeys(t *testing.T) {
 	now := time.Now()
 	m.state.Providers = []Provider{{ID: "kimi", KeyCipher: Seal(m.key, "shared"), KeyFingerprint: "fp-shared", Enabled: true}}
 	m.state.Lines = []Line{
-		{ID: "L1", ProviderID: "kimi", Model: "kimi-k3", KeyCipher: Seal(m.key, "own-a"), KeyFingerprint: "fp-a", Enabled: true, Status: StatusReady, CreatedAt: now},
-		{ID: "L2", ProviderID: "kimi", Model: "kimi-k3-pro", KeyCipher: Seal(m.key, "own-b"), KeyFingerprint: "fp-b", Enabled: true, Status: StatusReady, CreatedAt: now},
+		{ID: "L1", ProviderID: "kimi", Billing: testFreeProof(), Model: "kimi-k3", KeyCipher: Seal(m.key, "own-a"), KeyFingerprint: "fp-a", Enabled: true, Status: StatusReady, CreatedAt: now},
+		{ID: "L2", ProviderID: "kimi", Billing: testFreeProof(), Model: "kimi-k3-pro", KeyCipher: Seal(m.key, "own-b"), KeyFingerprint: "fp-b", Enabled: true, Status: StatusReady, CreatedAt: now},
 	}
 	if err := m.MarkFailure("L1", FailureInfo{Kind: "rate", CooldownMs: 40_000, Message: "限流"}); err != nil {
 		t.Fatal(err)
@@ -156,10 +156,10 @@ func TestDispatchInterleavesProviders(t *testing.T) {
 	now := time.Now()
 	var lines []Line
 	for i := 0; i < 10; i++ {
-		lines = append(lines, Line{ID: "Q" + strconv.Itoa(i), ProviderID: "qiniu", Model: "qwen/qwen3.8-flash-" + strconv.Itoa(i),
+		lines = append(lines, Line{ID: "Q" + strconv.Itoa(i), ProviderID: "qiniu", Billing: testFreeProof(), Model: "qwen/qwen3.8-flash-" + strconv.Itoa(i),
 			KeyCipher: Seal(m.key, "qn"), Priority: 30 + i, Enabled: true, Status: StatusReady, CreatedAt: now})
 	}
-	lines = append(lines, Line{ID: "V1", ProviderID: "volcano-ark", Model: "deepseek-v4-pro", KeyCipher: Seal(m.key, "ark"),
+	lines = append(lines, Line{ID: "V1", ProviderID: "volcano-ark", Billing: testFreeProof(), Model: "deepseek-v4-pro", KeyCipher: Seal(m.key, "ark"),
 		Priority: 160, Enabled: true, Status: StatusReady, CreatedAt: now})
 	m.state.Lines = lines
 
@@ -188,8 +188,8 @@ func TestLongOutputExcludesAlwaysThinking(t *testing.T) {
 	m := newTestModule(t)
 	now := time.Now()
 	m.state.Lines = []Line{
-		{ID: "T1", ProviderID: "zhipu", Model: "glm-5.3-flash", KeyCipher: Seal(m.key, "z"), Priority: 10, Enabled: true, Status: StatusReady, CreatedAt: now},
-		{ID: "N1", ProviderID: "qiniu", Model: "qwen/qwen3.8-flash-next", KeyCipher: Seal(m.key, "q"), Priority: 30, Enabled: true, Status: StatusReady, CreatedAt: now},
+		{ID: "T1", ProviderID: "zhipu", Billing: testFreeProof(), Model: "glm-5.3-flash", KeyCipher: Seal(m.key, "z"), Priority: 10, Enabled: true, Status: StatusReady, CreatedAt: now},
+		{ID: "N1", ProviderID: "qiniu", Billing: testFreeProof(), Model: "qwen/qwen3.8-flash-next", KeyCipher: Seal(m.key, "q"), Priority: 30, Enabled: true, Status: StatusReady, CreatedAt: now},
 	}
 	got, _, _ := m.Dispatch(ProfileLongOutput, nil)
 	if len(got) != 1 || got[0].KeyID != "N1" {
@@ -219,8 +219,8 @@ func TestInteractiveExcludesAlwaysThinking(t *testing.T) {
 	m := newTestModule(t)
 	now := time.Now()
 	m.state.Lines = []Line{
-		{ID: "T1", ProviderID: "zhipu", Model: "glm-5.3-flash", KeyCipher: Seal(m.key, "z"), Priority: 10, Enabled: true, Status: StatusReady, CreatedAt: now},
-		{ID: "F1", ProviderID: "zhipu", Model: "glm-4-flash", KeyCipher: Seal(m.key, "z"), Priority: 90, Enabled: true, Status: StatusReady, CreatedAt: now},
+		{ID: "T1", ProviderID: "zhipu", Billing: testFreeProof(), Model: "glm-5.3-flash", KeyCipher: Seal(m.key, "z"), Priority: 10, Enabled: true, Status: StatusReady, CreatedAt: now},
+		{ID: "F1", ProviderID: "zhipu", Billing: testFreeProof(), Model: "glm-4-flash", KeyCipher: Seal(m.key, "z"), Priority: 90, Enabled: true, Status: StatusReady, CreatedAt: now},
 	}
 	got, _, _ := m.Dispatch(ProfileInteractive, nil)
 	if len(got) != 1 || got[0].KeyID != "F1" {

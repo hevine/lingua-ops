@@ -47,15 +47,16 @@ type Provider struct {
 // Line is one callable route: a platform + a key + a model. Priority decides
 // the base order (smaller first); the scheduler may reshuffle around it.
 type Line struct {
-	ID             string `json:"id"`
-	Label          string `json:"label"`
-	ProviderID     string `json:"providerId"`
-	BaseURL        string `json:"baseUrl"`
-	Model          string `json:"model"`
-	KeyCipher      string `json:"keyCipher"`
-	KeyMasked      string `json:"keyMasked"`
-	KeyFingerprint string `json:"keyFingerprint"`
-	Modality       string `json:"modality"` // llm | embedding | tts | asr | image | video | 3d | omni | reranker
+	Billing        *BillingFunding `json:"billing,omitempty"`
+	ID             string          `json:"id"`
+	Label          string          `json:"label"`
+	ProviderID     string          `json:"providerId"`
+	BaseURL        string          `json:"baseUrl"`
+	Model          string          `json:"model"`
+	KeyCipher      string          `json:"keyCipher"`
+	KeyMasked      string          `json:"keyMasked"`
+	KeyFingerprint string          `json:"keyFingerprint"`
+	Modality       string          `json:"modality"` // llm | embedding | tts | asr | image | video | 3d | omni | reranker
 	// Params 携带每个模型的调用适配参数（图像生成：protocol/path/sizeMode/
 	// watermark…）。调度器不解读它，dispatch 时原样下发，调用方据此适配
 	// 不同生图模型，治理台加新模型不需要客户端改代码。
@@ -634,6 +635,7 @@ func (m *Module) SetProviderKey(id, plain string) error {
 			missing = true
 			return
 		}
+		changed := provider.KeyFingerprint != "" && provider.KeyFingerprint != fingerprint
 		provider.KeyCipher, provider.KeyMasked, provider.KeyFingerprint = sealed, masked, fingerprint
 		provider.UpdatedAt = time.Now()
 		// 换 Key 等于换了一个账号：沿用旧 Key 的 invalid/exhausted 状态继续挂
@@ -643,6 +645,9 @@ func (m *Module) SetProviderKey(id, plain string) error {
 			line := &s.Lines[i]
 			if line.ProviderID != id || line.KeyCipher != "" {
 				continue
+			}
+			if changed && protected(*line) {
+				line.Billing = &BillingFunding{Mode: "payg-or-unknown"}
 			}
 			line.Status = StatusReady
 			line.CooldownUntil = nil
@@ -692,6 +697,7 @@ func (m *Module) DeleteProvider(id string) error {
 
 // LineView is what the panel sees: no key material, only masks.
 type LineView struct {
+	FundingMode string `json:"fundingMode,omitempty"`
 	Line
 	HasKey       bool   `json:"hasKey"`
 	KeySource    string `json:"keySource"` // line | provider | none
@@ -748,6 +754,12 @@ func (m *Module) lineViewLocked(line Line, packs []PackView, now time.Time) Line
 	if modality == "" {
 		modality = ModalityLLM
 	}
+	if protected(line) {
+		view.FundingMode = "payg-or-unknown"
+		if b := funding(line, packs, now); b != nil && PassesNoAutoPayg(line, packs, now) {
+			view.FundingMode = b.Mode
+		}
+	}
 	view.PackStopped = packStopForModality(packs, line, modality, now)
 	view.UrgentExpiry = urgentExpiryMs(packs, line.ProviderID, line.Model, now)
 	return view
@@ -796,9 +808,13 @@ func (m *Module) resolveLineKey(line Line) (string, error) {
 
 // Candidate is a decrypted line ready to be called.
 type Candidate struct {
-	KeyID      string `json:"keyId"`
-	Label      string `json:"label"`
-	ProviderID string `json:"providerId"`
+	Standby       bool            `json:"standby,omitempty"`
+	EgressMode    string          `json:"egressMode,omitempty"`
+	ProviderPrefs map[string]any  `json:"providerPrefs,omitempty"`
+	Billing       *BillingFunding `json:"billing,omitempty"`
+	KeyID         string          `json:"keyId"`
+	Label         string          `json:"label"`
+	ProviderID    string          `json:"providerId"`
 	// Bucket is the upstream quota this candidate draws from. Lines sharing one
 	// account (same provider + same key) share one bucket: gateways such as Qiniu
 	// meter RPM/TPM per UID, so one 429 means all of them are limited at once.
@@ -826,13 +842,19 @@ type Candidate struct {
 
 func candidateOf(line Line, apiKey, protocol string) Candidate {
 	c := Candidate{
-		KeyID: line.ID, Label: line.Label, ProviderID: line.ProviderID,
+		Standby: line.Standby, Billing: line.Billing, KeyID: line.ID, Label: line.Label, ProviderID: line.ProviderID,
 		BaseURL: line.BaseURL, APIKey: apiKey, Model: line.Model,
 		Modality: line.Modality, Protocol: protocol, Params: line.Params,
 		JSONMode: line.JSONMode, TimeoutMs: line.TimeoutMs, LastError: line.LastError,
 	}
 	// 原生方言线路：把协议标记为 dashscope，并附带换算好的原生 base URL，
 	// 调用方据此走 /api/v1/services/*，无需自己解析兼容域名。
+	if line.ProviderID == "openrouter" {
+		c.ProviderPrefs = zeroPrice()
+	}
+	if overseas(c) {
+		c.EgressMode = "via-governance"
+	}
 	if line.Params != nil {
 		if p, _ := line.Params["protocol"].(string); strings.EqualFold(p, "dashscope") {
 			c.Protocol = "dashscope"
@@ -855,18 +877,19 @@ func (m *Module) providerProtocol(providerID string) string {
 // provider has a unified key (key fallback); it is sealed before anything
 // touches the disk.
 type AddLineInput struct {
-	Label      string         `json:"label"`
-	ProviderID string         `json:"providerId"`
-	BaseURL    string         `json:"baseUrl"`
-	Model      string         `json:"model"`
-	APIKey     string         `json:"apiKey"`
-	Modality   string         `json:"modality"`
-	Params     map[string]any `json:"params,omitempty"`
-	Sandbox    *bool          `json:"sandbox"`
-	JSONMode   *bool          `json:"jsonMode"`
-	TimeoutMs  int            `json:"timeoutMs"`
-	Priority   int            `json:"priority"`
-	Enabled    *bool          `json:"enabled"`
+	Billing    *BillingFunding `json:"billing,omitempty"`
+	Label      string          `json:"label"`
+	ProviderID string          `json:"providerId"`
+	BaseURL    string          `json:"baseUrl"`
+	Model      string          `json:"model"`
+	APIKey     string          `json:"apiKey"`
+	Modality   string          `json:"modality"`
+	Params     map[string]any  `json:"params,omitempty"`
+	Sandbox    *bool           `json:"sandbox"`
+	JSONMode   *bool           `json:"jsonMode"`
+	TimeoutMs  int             `json:"timeoutMs"`
+	Priority   int             `json:"priority"`
+	Enabled    *bool           `json:"enabled"`
 }
 
 func (m *Module) AddLine(input AddLineInput) (LineView, error) {
@@ -905,7 +928,7 @@ func (m *Module) AddLine(input AddLineInput) (LineView, error) {
 	line := Line{
 		ID: newID(), Label: input.Label, ProviderID: input.ProviderID,
 		BaseURL: input.BaseURL, Model: input.Model, Modality: input.Modality,
-		Params:    input.Params,
+		Params: input.Params, Billing: input.Billing,
 		Sandbox:   input.Sandbox != nil && *input.Sandbox,
 		JSONMode:  input.JSONMode == nil || *input.JSONMode,
 		TimeoutMs: input.TimeoutMs, Priority: input.Priority, Enabled: enabled,
@@ -935,18 +958,19 @@ func (m *Module) AddLine(input AddLineInput) (LineView, error) {
 
 // PatchLineInput mirrors the TS pool panel: an empty APIKey keeps the old key.
 type PatchLineInput struct {
-	Label      string         `json:"label"`
-	ProviderID string         `json:"providerId"`
-	BaseURL    string         `json:"baseUrl"`
-	Model      string         `json:"model"`
-	APIKey     string         `json:"apiKey"`
-	Modality   string         `json:"modality"`
-	Params     map[string]any `json:"params,omitempty"`
-	Sandbox    *bool          `json:"sandbox"`
-	JSONMode   *bool          `json:"jsonMode"`
-	TimeoutMs  *int           `json:"timeoutMs"`
-	Priority   *int           `json:"priority"`
-	Enabled    *bool          `json:"enabled"`
+	Billing    *BillingFunding `json:"billing,omitempty"`
+	Label      string          `json:"label"`
+	ProviderID string          `json:"providerId"`
+	BaseURL    string          `json:"baseUrl"`
+	Model      string          `json:"model"`
+	APIKey     string          `json:"apiKey"`
+	Modality   string          `json:"modality"`
+	Params     map[string]any  `json:"params,omitempty"`
+	Sandbox    *bool           `json:"sandbox"`
+	JSONMode   *bool           `json:"jsonMode"`
+	TimeoutMs  *int            `json:"timeoutMs"`
+	Priority   *int            `json:"priority"`
+	Enabled    *bool           `json:"enabled"`
 }
 
 func (m *Module) PatchLine(id string, patch PatchLineInput) error {
@@ -964,6 +988,7 @@ func (m *Module) PatchLine(id string, patch PatchLineInput) error {
 				continue
 			}
 			m.auditLocked("patch", KindLine, line.ID, line.Label, line)
+			old := *line
 			if strings.TrimSpace(patch.Label) != "" {
 				line.Label = strings.TrimSpace(patch.Label)
 			}
@@ -992,6 +1017,12 @@ func (m *Module) PatchLine(id string, patch PatchLineInput) error {
 				line.KeyCipher, line.KeyMasked, line.KeyFingerprint = sealed, masked, fingerprint
 				line.Status, line.CooldownUntil, line.FailCount = StatusReady, nil, 0
 				line.LastError, line.LastErrorAt = "", nil
+			}
+			if old.Model != line.Model || old.ProviderID != line.ProviderID || old.BaseURL != line.BaseURL || old.Modality != line.Modality || sealed != "" {
+				line.Billing = &BillingFunding{Mode: "payg-or-unknown"}
+			}
+			if patch.Billing != nil {
+				line.Billing = patch.Billing
 			}
 			if patch.JSONMode != nil {
 				line.JSONMode = *patch.JSONMode

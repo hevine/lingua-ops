@@ -87,6 +87,11 @@ func (m *Module) TestLine(id string, generate bool, onConnected ...func()) (Test
 	}
 	var cand Candidate
 	var keyErr error
+	unverified := found && protected(line) && !PassesNoAutoPayg(line, m.packViewsLocked(time.Now()), time.Now())
+	if unverified && generate {
+		m.mu.RUnlock()
+		return TestResult{}, apperr.Forbidden("no_auto_payg", "此线路尚未核实用尽即停，不能真生成。可先校验模型列表或在编辑线路中确认免费层")
+	}
 	if found {
 		plain, err := m.resolveLineKey(line)
 		if err != nil {
@@ -107,12 +112,27 @@ func (m *Module) TestLine(id string, generate bool, onConnected ...func()) (Test
 		return TestResult{}, keyErr
 	}
 
+	// Metadata checks never alter cooldown, grant status or the previous inference result.
+	if unverified {
+		started := time.Now()
+		status, _, err := bearerGet(strings.TrimRight(cand.BaseURL, "/")+"/models", cand.APIKey)
+		msg := "仅检查模型列表，未推理。自动调度需确认免费层或有效资源包"
+		if err != nil {
+			msg = "无法连接模型列表，请检查网络或代理。未更改线路状态"
+		} else if status != 200 {
+			msg = fmt.Sprintf("模型列表接口返回 HTTP %d，未调用推理，未更改线路状态", status)
+		}
+		return TestResult{OK: err == nil && status == 200, Modality: lineModality(line), At: started, Summary: msg, LatencyMs: time.Since(started).Milliseconds()}, nil
+	}
 	result := runProbe(cand, generate, time.Now())
 	_ = m.mutate(func(s *stateFile) {
 		for i := range s.Lines {
 			if s.Lines[i].ID == id {
 				stored := result
 				s.Lines[i].LastTest = &stored
+				if !result.OK && freeExhausted(403, result.Summary) {
+					s.Lines[i].Billing = &BillingFunding{Mode: "payg-or-unknown"}
+				}
 				// 探针通了 = 上游此刻是通的：额度标记、人工停用、冷却一起恢复。
 				// 停用的线路平时不会被调度，只有探针能给它翻案的机会。
 				if result.OK {
@@ -391,6 +411,16 @@ func probeChat(c Candidate) (bool, string) {
 	}
 	// 治理台探针默认关思考（与调度侧 defaultThinkingOff 口径一致）：只对确认支持
 	// thinking:{type} 的平台下发，始终思考的模型与显式 params.thinkingDefault=on 除外。
+	if isTranslationLine(Line{ProviderID: c.ProviderID, Model: c.Model}) {
+		payload["translation_options"] = map[string]string{"source_lang": "auto", "target_lang": "English"}
+		payload["messages"] = []map[string]string{{"role": "user", "content": "你好"}}
+	}
+	if c.ProviderPrefs != nil {
+		payload["provider"] = c.ProviderPrefs
+	}
+	if c.ProviderID == "qwen-ai" && !strings.HasPrefix(c.Model, "qwen-mt-") {
+		payload["enable_thinking"] = false
+	}
 	if probeThinkingParamProviders[c.ProviderID] {
 		switch lineThinkingParam(c) {
 		case "on":

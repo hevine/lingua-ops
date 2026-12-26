@@ -296,6 +296,18 @@ func allocateUsed(packs []Pack, records []UsageRecord, now time.Time) map[string
 			if record.Ts.Before(pack.SnapshotAt) || !pack.ExpiresAt.After(record.Ts) {
 				continue
 			}
+			if unit == "token" && pack.Modality != "" {
+				modality := "llm"
+				switch record.Kind {
+				case "keyframe", "image":
+					modality = "image"
+				case "video":
+					modality = "video"
+				}
+				if (modality != "llm" || pack.Modality == "image" || pack.Modality == "video") && modality != pack.Modality {
+					continue
+				}
+			}
 			if !packCovers(pack, record.ProviderID, record.Model) {
 				continue
 			}
@@ -481,6 +493,13 @@ func nonTokenPackStopped(packs []PackView, model, providerID string, units map[s
 // 避免落到按量计费。没有显式 token 包的线路行为完全不变——仍按下面各模态的
 // 单位判定，因此 credit（tokenHub 积分类）等既有语义不受影响。
 func packStopForModality(packs []PackView, line Line, modality string, now time.Time) bool {
+	matched := make([]PackView, 0)
+	for _, p := range packs {
+		if p.ProviderID == line.ProviderID && (p.Modality == "" || p.Modality == lineModality(line)) {
+			matched = append(matched, p)
+		}
+	}
+	packs = matched
 	if modelPackStopped(packs, line.Model, line.ProviderID, now) {
 		return true
 	}
@@ -511,13 +530,16 @@ type dispatchLine struct {
 // Dispatch produces the ordered candidate list with no project restrictions.
 // Kept for internal callers and tests; HTTP always goes through DispatchForProject.
 func (m *Module) Dispatch(profile RunProfile, exclude map[string]bool) ([]Candidate, []string, bool) {
-	return m.dispatch(profile, exclude, nil, false, ModalityLLM)
+	return m.dispatch(profile, exclude, nil, false, ModalityLLM, false)
 }
 
 // DispatchForProject applies per-project isolation: an allowlist limits which
 // lines the project may draw from, and sandbox projects see ONLY sandbox lines
 // (while production projects never see them).
 func (m *Module) DispatchForProject(project Project, profile RunProfile, exclude map[string]bool, modality string) ([]Candidate, []string, bool) {
+	return m.dispatchGroup(project, profile, exclude, modality, false)
+}
+func (m *Module) dispatchGroup(project Project, profile RunProfile, exclude map[string]bool, modality string, mt bool) ([]Candidate, []string, bool) {
 	var allowed map[string]bool
 	if len(project.AllowedLineIDs) > 0 {
 		allowed = make(map[string]bool, len(project.AllowedLineIDs))
@@ -525,7 +547,7 @@ func (m *Module) DispatchForProject(project Project, profile RunProfile, exclude
 			allowed[id] = true
 		}
 	}
-	return m.dispatch(profile, exclude, allowed, project.Sandbox, modality)
+	return m.dispatch(profile, exclude, allowed, project.Sandbox, modality, mt)
 }
 
 func lineVisible(line Line, allowed map[string]bool, sandbox bool) bool {
@@ -538,7 +560,7 @@ func lineVisible(line Line, allowed map[string]bool, sandbox bool) bool {
 // dispatch 按 modality 交付候选线路：llm（默认，含 capability 画像）之外，
 // image 已接入 —— 生成类模态没有画像概念，按 priority 排序即可；额度由
 // unit=image 的资源包约束（显式包全灭 → 线路停发，宁可回落不烧钱包计费）。
-func (m *Module) dispatch(profile RunProfile, exclude map[string]bool, allowed map[string]bool, sandbox bool, modality string) (lines []Candidate, stoppedModels []string, fellBack bool) {
+func (m *Module) dispatch(profile RunProfile, exclude map[string]bool, allowed map[string]bool, sandbox bool, modality string, mt bool) (lines []Candidate, stoppedModels []string, fellBack bool) {
 	if modality == "" {
 		modality = ModalityLLM
 	}
@@ -562,19 +584,29 @@ func (m *Module) dispatch(profile RunProfile, exclude map[string]bool, allowed m
 
 	// stoppedModels: every model of an enabled line whose explicit packs are dead.
 	seenModel := map[string]bool{}
+	liveModel := map[string]bool{}
 	for _, line := range m.state.Lines {
-		if !line.Enabled || seenModel[line.Model] || !matchModality(line) || !lineVisible(line, allowed, sandbox) {
+		if !line.Enabled || !matchModality(line) || !lineVisible(line, allowed, sandbox) {
 			continue
 		}
 		if !m.state.providerEnabled(line.ProviderID) {
 			continue
 		}
-		seenModel[line.Model] = true
-		if packStopForModality(packs, line, modality, now) {
+		if PassesNoAutoPayg(line, packs, now) {
+			liveModel[line.Model] = true
+		} else if !seenModel[line.Model] {
+			seenModel[line.Model] = true
 			stoppedModels = append(stoppedModels, line.Model)
 		}
 	}
 
+	blocked := stoppedModels[:0]
+	for _, model := range stoppedModels {
+		if !liveModel[model] {
+			blocked = append(blocked, model)
+		}
+	}
+	stoppedModels = blocked
 	// Base order: priority asc, createdAt asc (the operator's ordering).
 	// Chat dispatch only sees LLM lines (P4): other modalities (embedding /
 	// tts / asr / image / 3d / omni) are managed + probed from the panel and
@@ -605,7 +637,15 @@ func (m *Module) dispatch(profile RunProfile, exclude map[string]bool, allowed m
 		// 额度停发：llm 看 token 包，image 看 unit=image，tts/asr/3d 看各自
 		// 计量单位（char/second/minute/request）的显式包；包打空即停，不落入
 		// 上游按量计费。
-		stopped := packStopForModality(packs, line, modality, now)
+		stopped := !PassesNoAutoPayg(line, packs, now)
+		if mt {
+			if !isTranslationLine(line) {
+				continue
+			}
+		} else if protected(line) && lineModality(line) != ModalityVideo && specialist.MatchString(line.Model) {
+			continue
+		}
+		line.Billing = funding(line, packs, now)
 		base = append(base, dispatchLine{
 			candidate: withBucket(candidateOf(line, plain, m.providerProtocol(line.ProviderID)), m.state.bucketOf(line)),
 			provider:  line.ProviderID,
@@ -955,12 +995,15 @@ func (m *Module) MarkFailure(keyID string, info FailureInfo) error {
 		var bucket, failedModality string
 		for i := range s.Lines {
 			if s.Lines[i].ID == keyID {
+				if info.Kind == "free-exhausted" || info.Kind == "missing-meter" {
+					s.Lines[i].Billing = &BillingFunding{Mode: "payg-or-unknown"}
+				}
 				bucket = s.bucketOf(s.Lines[i])
 				failedModality = lineModality(s.Lines[i])
 				break
 			}
 		}
-		spread := bucket != "" && bucketWide(info.Kind)
+		spread := bucket != "" && bucketWide(info.Kind) && !strings.Contains(info.Raw, "SetLimitExceeded")
 		scopeByModality := modalityScoped(info.Kind)
 		for i := range s.Lines {
 			line := &s.Lines[i]
@@ -1034,6 +1077,7 @@ func (m *Module) NextReadyAt(project Project, modality string, now time.Time) (t
 	isLLM := modality == ModalityLLM
 	m.mu.RLock()
 	defer m.mu.RUnlock()
+	packs := m.packViewsLocked(now)
 	var soonest time.Time
 	found := false
 	for _, line := range m.state.Lines {
@@ -1053,7 +1097,7 @@ func (m *Module) NextReadyAt(project Project, modality string, now time.Time) (t
 		if keySource(line, m.state.Providers) == "none" {
 			continue
 		}
-		if line.Status != StatusCooling || line.CooldownUntil == nil {
+		if !PassesNoAutoPayg(line, packs, now) || line.Status != StatusCooling || line.CooldownUntil == nil {
 			continue
 		}
 		until := *line.CooldownUntil
@@ -1091,6 +1135,15 @@ var modelPattern = regexp.MustCompile(`(?i)(unknown|invalid|unsupported|no such)
 // long to cool down?". Only words about quota itself count as quota —
 // "并发数超过限制" is rate limiting, not a drained account.
 func ClassifyFailure(status int, body string, now time.Time) FailureInfo {
+	if strings.Contains(strings.ToLower(body), "location is not supported") {
+		return FailureInfo{Kind: "region", Switchable: true, CooldownMs: 6 * 3600000, Message: "出口地区不受支持"}
+	}
+	if strings.Contains(body, "SetLimitExceeded") {
+		return FailureInfo{Kind: "quota", Switchable: true, CooldownMs: 365 * 86400000, Message: "免费额度已耗尽", Raw: body}
+	}
+	if freeExhausted(status, body) {
+		return FailureInfo{Kind: "free-exhausted", Switchable: true, CooldownMs: 86400000, Message: "免费额度耗尽", Raw: body}
+	}
 	text := body
 	if len(text) > 2000 {
 		text = text[:2000]
@@ -1111,7 +1164,7 @@ func ClassifyFailure(status int, body string, now time.Time) FailureInfo {
 	case status == 401:
 		return FailureInfo{Kind: "invalid", Switchable: true, CooldownMs: 24 * 3600_000, Message: "Key 无效或已被删除（401）"}
 	case status == 402:
-		return FailureInfo{Kind: "quota", Switchable: true, CooldownMs: toMidnight(), Message: "账户余额不足（402）"}
+		return FailureInfo{Kind: "quota", Switchable: true, CooldownMs: 7 * 86400000, Message: "账户余额不足（402）"}
 	case status == 403:
 		if quotaish {
 			return FailureInfo{Kind: "quota", Switchable: true, CooldownMs: toMidnight(), Message: "额度用尽或账号被限制（403）"}

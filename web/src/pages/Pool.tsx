@@ -127,7 +127,7 @@ export default function Pool() {
     return list
   }, [providers, lines, packs, orphanLines, orphanPacks])
 
-  const readyCount = lines.filter((l) => l.enabled && l.status === 'ready' && !l.packStopped && l.modality === 'llm').length
+  const readyCount = lines.filter((l) => l.enabled && l.status === 'ready' && !l.packStopped && l.fundingMode !== 'payg-or-unknown' && l.modality === 'llm').length
   const coolingCount = lines.filter((l) => l.status === 'cooling' || l.status === 'exhausted').length
   const remaining = packs.reduce((sum, p) => sum + p.remainingTokens, 0)
   const urgentPacks = packs.filter((p) => p.urgent)
@@ -737,6 +737,9 @@ function LineRow({
           {line.keySource === 'provider' && (
             <span className="chip outline" style={{ height: 18, color: 'var(--ok)' }} title="继承平台统一 Key">统一 Key</span>
           )}
+          {line.fundingMode && <span className="chip outline" style={{height:18,color:line.fundingMode==='payg-or-unknown'?'var(--crit)':'var(--ok)'}}>
+            {({'free-model':'官方免费','free-tier-only':'免费用尽即停','trial-pack':'试用包','free-credit':'赠送积分',subscription:'订阅套餐'} as Record<string,string>)[line.fundingMode] ?? '资金未核验 · 禁调'}
+          </span>}
           {line.packStopped && chatLine && (
             <span className="chip outline" style={{ height: 18, color: 'var(--crit)' }} title="该模型的显式资源包已全部过期/耗尽，线路停用以免掉进按量计费">
               包尽停线
@@ -844,8 +847,10 @@ function LineModal({
   const [error, setError] = useState<string | null>(null)
 
   const options = providerOptions(providers)
+  const [fundingAction,setFundingAction] = useState('')
 
   useEffect(() => {
+    setFundingAction('')
     if (!target) return
     const initialProvider = defaultProviderId ?? 'zhipu'
     const initialBase = providers.find((p) => p.id === initialProvider)?.baseUrl ?? 'https://open.bigmodel.cn/api/paas/v4'
@@ -879,6 +884,9 @@ function LineModal({
           label, providerId, baseUrl, model, modality, sandbox,
           ...(apiKey ? { apiKey } : {}),
           priority: Number(priority) || line.priority, enabled,
+          ...(fundingAction ? {billing: fundingAction === 'confirm'
+            ? {mode:'free-tier-only',proof:'user-console-confirmed',confirmedAt:new Date().toISOString()}
+            : {mode:'payg-or-unknown'}} : {}),
         })
       }
       onSaved()
@@ -906,6 +914,12 @@ function LineModal({
       <div className="col" style={{ gap: 12 }}>
         <div className="row" style={{ gap: 10 }}>
           <div style={{ flex: 1, minWidth: 0 }}>
+            {line && <label>本线路资金核验
+              <select value={fundingAction} onChange={e=>setFundingAction(e.target.value)}>
+                <option value="">保持现状</option>
+                <option value="confirm">已核实此账号和模型免费用尽即停</option>
+                <option value="block">撤销确认并禁调</option>
+              </select></label>}
             <Field label="名称" size="sm" value={label} onChange={setLabel} placeholder="方舟 glm-5-4" />
           </div>
           <div style={{ flex: 1, minWidth: 0 }}>

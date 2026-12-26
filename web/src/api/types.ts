@@ -363,6 +363,7 @@ export interface PoolLine {
   updatedAt: string
   hasKey: boolean
   keySource: 'line' | 'provider' | 'none' | string
+  fundingMode?: string
   packStopped: boolean
   urgentExpiryMs: number
   /** 沙箱线路只对沙箱项目可见，生产项目永不调度到它 */
