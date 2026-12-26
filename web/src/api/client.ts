@@ -2,7 +2,7 @@ import type {
   Alert, BatchResult, DeployJob, DeployJobsResponse, DeployScope, DeployTargetsResponse,
   DispatchResponse, EventItem, Graph, LogsResponse, Meta, Overview, PoolLine,
   PoolPack, PoolProject, PoolProvider, PoolStats, PoolAuditRecord, PoolTestResult, PoolTrashEntry,
-  PoolPriceEntry, PoolKeySlot, LangutvCostReport, VideoQuotaReport,
+  PoolGates, PoolPriceEntry, PoolKeySlot, LangutvCostReport, VideoQuotaReport,
   Release, Sample, ServiceDetail, ServiceView,
 } from './types'
 
@@ -33,9 +33,9 @@ interface Envelope<T> {
   error?: { code: string; message: string }
 }
 
-async function request<T>(path: string, init: RequestInit = {}, attempt = 0): Promise<T> {
+async function request<T>(path: string, init: RequestInit = {}, attempt = 0, timeoutMs = 15000): Promise<T> {
   const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), 15000)
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
   const headers = new Headers(init.headers)
   headers.set('Accept', 'application/json')
   if (init.body) headers.set('Content-Type', 'application/json')
@@ -51,7 +51,7 @@ async function request<T>(path: string, init: RequestInit = {}, attempt = 0): Pr
       // 4xx is a contract problem: retrying would only repeat the mistake.
       if (res.status >= 500 && attempt < 3) {
         await delay(280 * 2 ** attempt)
-        return request<T>(path, init, attempt + 1)
+        return request<T>(path, init, attempt + 1, timeoutMs)
       }
       throw new ApiError(res.status, payload.error?.code ?? 'request_failed', payload.error?.message ?? `请求失败（${res.status}）`)
     }
@@ -60,10 +60,10 @@ async function request<T>(path: string, init: RequestInit = {}, attempt = 0): Pr
     if (err instanceof ApiError) throw err
     if (attempt < 2 && !(err instanceof DOMException && err.name === 'AbortError')) {
       await delay(280 * 2 ** attempt)
-      return request<T>(path, init, attempt + 1)
+      return request<T>(path, init, attempt + 1, timeoutMs)
     }
     if (err instanceof DOMException && err.name === 'AbortError') {
-      throw new ApiError(0, 'timeout', '请求超时，请检查服务是否在运行')
+      throw new ApiError(0, 'timeout', `请求超时（${Math.round(timeoutMs / 1000)}s），请检查服务是否在运行`)
     }
     throw new ApiError(0, 'offline', '无法连接服务台，请确认服务端已启动')
   } finally {
@@ -127,7 +127,9 @@ export const api = {
     }),
   poolDeleteProvider: (id: string) => request<{ deleted: boolean }>(`/api/pool/providers/${id}`, { method: 'DELETE' }),
   poolTestLine: (id: string, generate = false) =>
-    request<PoolTestResult>(`/api/pool/lines/${id}/test`, { method: 'POST', body: JSON.stringify({ generate }) }),
+    // 探针服务端分级超时：连接 5s + 首字节 30s + 总时长 120s，前端必须比服务端更宽容，
+    // 否则慢模型（思考模型/海外链）还没返回就被前端 15s 中断，误报「请求超时」。
+    request<PoolTestResult>(`/api/pool/lines/${id}/test`, { method: 'POST', body: JSON.stringify({ generate }) }, 0, 135000),
   poolLines: () => request<{ lines: PoolLine[] }>('/api/pool/lines'),
   poolAddLine: (body: Record<string, unknown>) =>
     request<PoolLine>('/api/pool/lines', { method: 'POST', body: JSON.stringify(body) }),
@@ -152,6 +154,8 @@ export const api = {
     }),
   poolDeleteProject: (id: string) => request<{ deleted: boolean }>(`/api/pool/projects/${id}`, { method: 'DELETE' }),
   poolStats: (days = 14) => request<PoolStats>(`/api/pool/stats?days=${days}`),
+  /** 资源域并发水位（vendor:modelType:tier 只读快照） */
+  poolGates: () => request<PoolGates>('/api/pool/gates'),
   // ---- LanguTV 成本管理（价格表 + 成本聚合） ----
   poolPrices: () => request<{ prices: PoolPriceEntry[] }>('/api/pool/prices'),
   poolSavePrices: (prices: PoolPriceEntry[]) =>

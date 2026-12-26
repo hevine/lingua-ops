@@ -3,7 +3,7 @@
 // One cheap, deterministic call per modality, dispatched by the line's
 // modality + its provider protocol:
 //
-//	llm / omni  → POST /chat/completions  max_tokens=1        (~1 token)
+//	llm / omni  → POST /chat/completions  max_tokens=64       (~1 token 输出，留足思考预算)
 //	embedding   → POST /embeddings      1 short text          (~10 tokens)
 //	tts         → ark: /tts/unidirectional ≤10 chars; openai: /audio/speech
 //	asr         → POST /audio/transcriptions with ~1s of silent wav
@@ -17,13 +17,17 @@ package pool
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
 	"mime/multipart"
+	"net"
 	"net/http"
+	"net/http/httptrace"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/pcxx/lingua-ops/internal/apperr"
@@ -38,12 +42,40 @@ type TestResult struct {
 	At        time.Time `json:"at"`
 }
 
-const probeTimeout = 12 * time.Second
+// 分级超时：连接 5s 快失败，响应头 30s 判「慢但可能可用」，总时长 120s 兜底。
+// 探针的锁/信号量只做准入控制，持有时间不与总超时绑定。
+const (
+	probeConnectTimeout = 5 * time.Second
+	probeHeaderTimeout  = 30 * time.Second
+	probeTimeout        = 120 * time.Second
+)
 
-var probeHTTP = &http.Client{Timeout: probeTimeout}
+// probeHTTP 保留 HTTP_PROXY/HTTPS_PROXY 支持（海外厂商必须走本机代理）。
+// 不用 http.Client.Timeout 把三级超时混成一个黑盒，改由 Transport + 请求 context 分工。
+var probeHTTP = &http.Client{
+	Transport: &http.Transport{
+		Proxy: http.ProxyFromEnvironment,
+		DialContext: (&net.Dialer{
+			Timeout:   probeConnectTimeout,
+			KeepAlive: 30 * time.Second,
+		}).DialContext,
+		TLSHandshakeTimeout:   probeConnectTimeout,
+		ResponseHeaderTimeout: probeHeaderTimeout,
+		MaxIdleConnsPerHost:   4,
+		IdleConnTimeout:       90 * time.Second,
+		ForceAttemptHTTP2:     true,
+	},
+}
+
+func probeTimeoutFor(timeoutMs int) time.Duration {
+	if timeoutMs > 0 && time.Duration(timeoutMs)*time.Millisecond < probeTimeout {
+		return time.Duration(timeoutMs) * time.Millisecond
+	}
+	return probeTimeout
+}
 
 // TestLine runs the probe for one line and remembers the result on it.
-func (m *Module) TestLine(id string, generate bool) (TestResult, error) {
+func (m *Module) TestLine(id string, generate bool, onConnected ...func()) (TestResult, error) {
 	m.mu.RLock()
 	var line Line
 	found := false
@@ -61,6 +93,9 @@ func (m *Module) TestLine(id string, generate bool) (TestResult, error) {
 			keyErr = err
 		} else {
 			cand = candidateOf(line, plain, m.providerProtocol(line.ProviderID))
+			if len(onConnected) > 0 && onConnected[0] != nil {
+				cand.ProbeOnConnected = onConnected[0]
+			}
 		}
 	}
 	m.mu.RUnlock()
@@ -167,6 +202,10 @@ func trimBody(body []byte, n int) string {
 
 // postJSON sends one JSON request with the bearer key and returns status+body.
 func postJSON(url, key string, payload any) (int, []byte, error) {
+	return postJSONWithTimeout(url, key, payload, 0, nil)
+}
+
+func postJSONWithTimeout(url, key string, payload any, timeout time.Duration, onConnected func()) (int, []byte, error) {
 	raw, err := json.Marshal(payload)
 	if err != nil {
 		return 0, nil, err
@@ -175,6 +214,18 @@ func postJSON(url, key string, payload any) (int, []byte, error) {
 	if err != nil {
 		return 0, nil, err
 	}
+	if timeout <= 0 {
+		timeout = probeTimeout
+	}
+	ctx, cancel := context.WithTimeout(req.Context(), timeout)
+	defer cancel()
+	if onConnected != nil {
+		var once sync.Once
+		ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+			GotConn: func(httptrace.GotConnInfo) { once.Do(onConnected) },
+		})
+	}
+	req = req.WithContext(ctx)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+key)
 	res, err := probeHTTP.Do(req)
@@ -210,7 +261,15 @@ func bearerGet(url, key string) (int, []byte, error) {
 // failSummary turns a non-200 into a readable one-liner (status + snippet).
 func failSummary(status int, body []byte, err error) string {
 	if err != nil {
-		return "请求失败：" + err.Error()
+		msg := err.Error()
+		switch {
+		case strings.Contains(msg, "timeout awaiting response headers"):
+			return fmt.Sprintf("慢探针 · 首字节超 %s（连接正常，可能可用但响应慢）", probeHeaderTimeout)
+		case strings.Contains(msg, "context deadline exceeded") || strings.Contains(msg, "i/o timeout"):
+			return fmt.Sprintf("请求超时 · 连接 %s / 总时长 %s 内未返回", probeConnectTimeout, probeTimeout)
+		default:
+			return "请求失败：" + msg
+		}
 	}
 	return fmt.Sprintf("HTTP %d · %s", status, trimBody(body, 160))
 }
@@ -310,22 +369,48 @@ func judgeTTSChunks(body []byte, resourceID string) (bool, string) {
 }
 
 // probeChat: the cheapest possible conversation turn.
+// max_tokens=64 leaves room for mandatory thinking models (Gemini 4 / 3.7 etc.),
+// which otherwise spend the entire 1-token budget on reasoning and never emit
+// a response; normal models still stop after ~1 output token.
+// probeThinkingParamProviders 已确认支持 thinking:{type} 参数的 OpenAI 兼容平台。
+// 其它平台（OpenAI / Gemini / OpenRouter 网关等）不认这个字段，乱发会 400
+// unknown param；它们保持 max_tokens=64 探针原行为（已留足思考预算）。
+var probeThinkingParamProviders = map[string]bool{
+	"zhipu":       true,
+	"zai-intl":    true,
+	"hunyuan":     true,
+	"xiaomi-mimo": true,
+}
+
 func probeChat(c Candidate) (bool, string) {
-	status, body, err := postJSON(
+	payload := map[string]any{
+		"model":      c.Model,
+		"messages":   []map[string]string{{"role": "user", "content": "ping"}},
+		"max_tokens": 64,
+		"stream":     false,
+	}
+	// 治理台探针默认关思考（与调度侧 defaultThinkingOff 口径一致）：只对确认支持
+	// thinking:{type} 的平台下发，始终思考的模型与显式 params.thinkingDefault=on 除外。
+	if probeThinkingParamProviders[c.ProviderID] {
+		switch lineThinkingParam(c) {
+		case "on":
+			payload["thinking"] = map[string]any{"type": "enabled"}
+		default:
+			if defaultThinkingOff(c) {
+				payload["thinking"] = map[string]any{"type": "disabled"}
+			}
+		}
+	}
+	status, body, err := postJSONWithTimeout(
 		strings.TrimRight(c.BaseURL, "/")+"/chat/completions", c.APIKey,
-		map[string]any{
-			"model":      c.Model,
-			"messages":   []map[string]string{{"role": "user", "content": "ping"}},
-			"max_tokens": 1,
-			"stream":     false,
-		})
+		payload, probeTimeoutFor(c.TimeoutMs), c.ProbeOnConnected)
 	if err != nil {
 		return false, failSummary(0, body, err)
 	}
 	if status != 200 {
 		return false, failSummary(status, body, nil)
 	}
-	return true, "200 · chat 探针通过（max_tokens=1）"
+	return true, "200 · chat 探针通过（max_tokens=64）"
 }
 
 // isResponsesAPI reports whether a line opts into the Response API
@@ -362,7 +447,9 @@ func probeResponses(c Candidate) (bool, string) {
 		payload["input"] = "ping"
 		payload["max_output_tokens"] = 16
 	}
-	status, body, err := postJSON(strings.TrimRight(c.BaseURL, "/")+"/responses", c.APIKey, payload)
+	status, body, err := postJSONWithTimeout(
+		strings.TrimRight(c.BaseURL, "/")+"/responses", c.APIKey, payload,
+		probeTimeoutFor(c.TimeoutMs), c.ProbeOnConnected)
 	if err != nil {
 		return false, failSummary(0, body, err)
 	}

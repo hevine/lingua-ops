@@ -83,9 +83,10 @@ func TestThinkingDirective(t *testing.T) {
 	if on[0].Thinking != "on" {
 		t.Fatalf("deep 应下发 on，got %q", on[0].Thinking)
 	}
+	// 治理台默认关思考（2026-12-26 起）：balanced 对可开关模型默认下发 off，deep 再显式开。
 	auto := withThinking([]Candidate{{Model: "glm-4.5-flash"}}, ProfileBalanced)
-	if auto[0].Thinking != "" {
-		t.Fatalf("balanced 应保持 auto，got %q", auto[0].Thinking)
+	if auto[0].Thinking != "off" {
+		t.Fatalf("balanced 默认应下发 off，got %q", auto[0].Thinking)
 	}
 }
 

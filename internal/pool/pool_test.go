@@ -1387,3 +1387,71 @@ func TestImagePackUniversalCoversModel(t *testing.T) {
 		t.Fatalf("stoppedModels 应报告 seedream-a: %v", stopped)
 	}
 }
+
+// 治理台全局默认关思考：balanced 等不指定思考的画像下，所有「思考可开关」模型
+// 都下发 off（无需逐线配 params）；params.thinkingDefault=on 可单线豁免开启；
+// 始终思考的模型（glm-5 系）保持空不标 off；deep 画像仍显式 on。
+func TestWithThinkingDefaultOff(t *testing.T) {
+	lines := []Candidate{
+		{Model: "glm-4.7-flash"},
+		{Model: "glm-4.7-flash", Params: map[string]any{"thinkingDefault": "on"}},
+		{Model: "glm-5.4"},
+	}
+	got := withThinking(append([]Candidate(nil), lines...), ProfileBalanced)
+	if got[0].Thinking != "off" {
+		t.Fatalf("balanced 可开关模型默认应 off: %+v", got[0].Thinking)
+	}
+	if got[1].Thinking != "on" {
+		t.Fatalf("线路参数 thinkingDefault=on 应豁免为 on: %+v", got[1].Thinking)
+	}
+	if got[2].Thinking != "" {
+		t.Fatalf("始终思考线路不能标 off（上游 400）: %+v", got[2].Thinking)
+	}
+	deep := withThinking([]Candidate{{Model: "glm-4.7-flash"}}, ProfileDeep)
+	if deep[0].Thinking != "on" {
+		t.Fatalf("deep 画像应显式开启思考: %+v", deep[0].Thinking)
+	}
+}
+
+// 探针默认关思考只在确认支持 thinking:{type} 的平台下发；其它平台不乱发避免 400。
+func TestProbeChatThinkingPayloadByProvider(t *testing.T) {
+	bodies := make(chan map[string]any, 4)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		var m map[string]any
+		_ = json.Unmarshal(raw, &m)
+		bodies <- m
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"pong"}}]}`))
+	}))
+	defer srv.Close()
+
+	cases := []Candidate{
+		{ProviderID: "zai-intl", Model: "glm-4.7-flash"},
+		{ProviderID: "zhipu", Model: "glm-4.7-flash"},
+		{ProviderID: "openai", Model: "gpt-4.1"},
+	}
+	for _, c := range cases {
+		c.BaseURL = srv.URL
+		c.APIKey = "sk-test"
+		c.TimeoutMs = 5000
+		if ok, summary := probeChat(c); !ok {
+			t.Fatalf("probeChat(%s) failed: %s", c.ProviderID, summary)
+		}
+	}
+	for _, tc := range []struct{ provider, want string }{
+		{"zai-intl", "disabled"}, {"zhipu", "disabled"}, {"openai", ""},
+	} {
+		body := <-bodies
+		th, has := body["thinking"].(map[string]any)
+		if tc.want == "" {
+			if has {
+				t.Fatalf("provider=%s 不应发送 thinking 字段: %v", tc.provider, body)
+			}
+			continue
+		}
+		if !has || th["type"] != tc.want {
+			t.Fatalf("provider=%s 应发送 thinking=%s，实际 %v", tc.provider, tc.want, body)
+		}
+	}
+}

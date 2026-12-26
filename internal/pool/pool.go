@@ -819,6 +819,9 @@ type Candidate struct {
 	// 调用方据此下发各家参数，避免每接一个厂商都要在客户端补一套画像判断。
 	Thinking  string `json:"thinking,omitempty"`
 	LastError string `json:"lastError,omitempty"`
+	// ProbeOnConnected 仅供测通：连接建立时回调，用于尽早释放厂商级信号量。
+	// 不参与 dispatch 序列化，也不参与调度决策。
+	ProbeOnConnected func() `json:"-"`
 }
 
 func candidateOf(line Line, apiKey, protocol string) Candidate {
