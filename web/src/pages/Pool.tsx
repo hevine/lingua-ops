@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Button, EmptyState, Field, Select } from '@waiyubaodian/ui-kit'
 import { api, ApiError } from '../api/client'
-import type { PoolKeySlot, PoolLine, PoolPack, PoolProject, PoolProvider, PoolTrashEntry } from '../api/types'
+import type { PoolGates, PoolKeySlot, PoolLine, PoolPack, PoolProject, PoolProvider, PoolTrashEntry } from '../api/types'
 import { useLive } from '../hooks/useLive'
 import { relative } from '../lib/format'
 import { Panel, SectionHead } from '../components/Glass'
@@ -75,12 +75,13 @@ export default function Pool() {
   const [editingPack, setEditingPack] = useState<PoolPack | 'new' | null>(null)
   const [readOnly, setReadOnly] = useState(false)
   const [trash, setTrash] = useState<PoolTrashEntry[]>([])
+  const [gates, setGates] = useState<PoolGates | null>(null)
   const [pendingDelete, setPendingDelete] = useState<{ label: string; detail: string; run: () => Promise<void> } | null>(null)
 
   const load = useCallback(async () => {
     try {
-      const [providerRes, lineRes, packRes, trashRes] = await Promise.all([
-        api.poolProviders(), api.poolLines(), api.poolPacks(), api.poolTrash(),
+      const [providerRes, lineRes, packRes, trashRes, gatesRes] = await Promise.all([
+        api.poolProviders(), api.poolLines(), api.poolPacks(), api.poolTrash(), api.poolGates().catch(() => null),
       ])
       setProviders(providerRes.providers)
       setLines(lineRes.lines)
@@ -88,12 +89,22 @@ export default function Pool() {
       // 后端旧版本对空回收站会返回 null（nil slice），这里兜一层，避免整页被 ErrorBoundary 接住
       setTrash(trashRes.entries ?? [])
       setReadOnly(trashRes.readOnly)
+      setGates(gatesRes)
     } catch (err) {
       pushToast((err as ApiError).message, 'error')
     }
   }, [pushToast])
 
   useEffect(() => { void load() }, [load])
+
+  // 资源域水位是运行期快照：每 5 秒静默刷新一次，不打断页面其它操作。
+  useEffect(() => {
+    let alive = true
+    const timer = window.setInterval(() => {
+      api.poolGates().then((res) => { if (alive) setGates(res) }).catch(() => {})
+    }, 5000)
+    return () => { alive = false; window.clearInterval(timer) }
+  }, [])
 
   const registeredIds = useMemo(() => new Set(providers.map((p) => p.id)), [providers])
   const orphanLines = lines.filter((l) => !registeredIds.has(l.providerId))
@@ -263,6 +274,52 @@ export default function Pool() {
             </button>
           ))}
         </div>
+      </Panel>
+
+      <Panel>
+        <SectionHead
+          title="资源域水位（厂商 × 模型类型）"
+          sub="并发许可按「厂商:类型:快慢档」二维隔离（llm 4/1、tts·asr 8/1、image 2/2、video 1/1）；测通再按「厂商:类型:模型」隔离，慢模型只占慢桶，异步任务提交即释放"
+          right={<span className="chip outline tiny mono">每 5s 刷新</span>}
+        />
+        {!gates || (gates.resources.length === 0 && gates.probes.length === 0) ? (
+          <EmptyState title="还没有资源域占用记录" hint="发起一次测通或调度调用后，这里会显示各资源域的并发水位" compact />
+        ) : (
+          <div className="col" style={{ gap: 8 }}>
+            {gates.resources.map((g) => {
+              const pct = g.capacity > 0 ? Math.min(100, Math.round((g.inUse / g.capacity) * 100)) : 0
+              const barCls = pct >= 100 ? 'bar crit' : pct >= 60 ? 'bar warn' : 'bar'
+              return (
+                <div key={g.key} className="row" style={{ gap: 10 }}>
+                  <span className="tiny mono" style={{ width: 230, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {g.key}
+                  </span>
+                  <span className={barCls} style={{ flex: 1 }}>
+                    <i style={{ width: `${pct}%` }} />
+                  </span>
+                  <span className="tiny muted mono" style={{ width: 56, textAlign: 'right' }}>{g.inUse}/{g.capacity}</span>
+                </div>
+              )
+            })}
+            {gates.probes.length > 0 && (
+              <div
+                className="row"
+                style={{ gap: 6, flexWrap: 'wrap', marginTop: 4, paddingTop: 8, borderTop: '1px solid var(--glass-hi)' }}
+              >
+                <span className="tiny muted" style={{ alignSelf: 'center', marginRight: 2 }}>测通故障域</span>
+                {gates.probes.map((p) => (
+                  <span
+                    key={p.key}
+                    className={`chip tiny ${p.inflight.length > 0 ? 'orange' : 'outline'} mono`}
+                    title={p.inflight.length > 0 ? `探测中线路：${p.inflight.join('、')}` : '当前无测通在进行'}
+                  >
+                    {p.key} · {p.inUse}/{p.capacity}{p.inflight.length > 0 ? ` · 探测中 ${p.inflight.length}` : ''}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
       </Panel>
 
       {activeProvider && (

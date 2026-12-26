@@ -438,6 +438,33 @@ export interface DispatchResponse {
   ttlMs: number
 }
 
+/** 资源域水位（二维隔离：vendor:modelType:tier 的并发许可占用） */
+export interface PoolResourceGate {
+  key: string
+  vendor: string
+  type: string
+  tier: 'fast' | 'slow'
+  capacity: number
+  inUse: number
+}
+
+/** 测通故障域快照（vendor:modelType:modelId） */
+export interface PoolProbeGate {
+  key: string
+  vendor: string
+  type: string
+  model: string
+  capacity: number
+  inUse: number
+  inflight: string[]
+}
+
+export interface PoolGates {
+  resources: PoolResourceGate[]
+  probes: PoolProbeGate[]
+  limits: Record<string, number>
+}
+
 export interface PoolStats {
   days: Array<{
     date: string

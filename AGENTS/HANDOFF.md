@@ -50,6 +50,94 @@ git worktree add ../proj-qoder -b refactor/T-002-export-layer
 
 ## 交接卡
 
+### [C-014] 锁粒度对齐「厂商 × 模型类型」二维资源域（三项目同步）
+- 状态：已实现、三项目单测/类型检查全绿
+- 上游：用户要求把按厂商粗粒度锁改为二维隔离（vendor:modelType，可细化到 modelId），类型内快慢分离，异步任务提交即释放、轮询不持锁，并把该调度思路同步到 languageTV 与外语宝典
+- 设计文档：`docs/dispatch-isolation-vendor-modality-2026-12-26.md`（三项目统一口径）
+- 契约
+  - 锁键：`lockKey = "${vendor}:${modelType}"`，性能差异大时 `"${vendor}:${modelType}:${modelId}"`；类型层必选，llm/image/tts/asr/video 各自独立资源池
+  - 快慢分离：类型内 `fast` / `slow` 两个独立信号量（llm 4/1、tts/asr/embedding 8/1、image 2/2、video 1/1）；慢模型只占慢桶
+  - 异步任务：提交阶段拿许可，拿到 `task_id` 立即释放，轮询只查状态表不持锁
+  - `internal/pool/gate.go`：`LockKey`、`TierForModel`、`ResourceLimiter.TryAcquire` / `AcquireSubmit` / `GateInfo`；`api.go` 的 `probeGates` 改为 `{provider, modality, model}`、废除 `providerSems`（按 providerID 粗粒度），改用 `a.limiter.TryAcquire(provider, modality, model)` 并在 `GotConn` 连接建立即释放
+  - languageTV：`server/src/services/resourceGate.ts`；`llm.ts` 由自维护 `modelQueues` 迁到 `withPermit(vendor,'llm')` + 线路串行；`qwenImage.ts` 与 `videoLoop.ts` 在提交段包 `withSubmitPermit`，轮询段无锁
+  - 外语宝典：`server/src/services/resourceGate.ts`；`llm.ts` 的 `callOnce` 统一包 `withPermit(vendor,'llm')` + 线路串行
+- 验证：`make test` 全绿（含 `gate_test.go`），languageTV `npm test` 797/797 + typecheck 0 错，外语宝典 `npm test` 124/124 + typecheck 0 错
+
+### [C-013] 测通锁改为故障域级准入（废除全局 probe lock + 分级超时）
+- 状态：已实现、重建并实测通过（治理台 77455）
+- 上游：用户指出「120s 全局互斥锁头阻塞整个模型池」并要求按厂商/模型/线路拆锁、慢模型用信号量、锁持有时间与探针总时长解耦 → 下游：面板测通
+- 契约
+  - `internal/pool/api.go`：废除 `probeMu` 全局锁与全局 `probeSem`，改为 `probeGates sync.Map`（key=`probeDomainKey{provider, model}`）与 `providerSems sync.Map`（按厂商）。准入顺序：**先短临界区登记 inflight（mu 微秒级，不覆盖探针执行）→ 模型信号量（容量 1，非阻塞快速失败）→ 厂商信号量（容量 2，非阻塞快速失败）**；厂商许可通过 `Candidate.ProbeOnConnected` + `httptrace.GotConn` 在连接建立时立即释放，慢模型不会长期占着端点名额饿死同厂商其他模型
+  - `internal/pool/probe.go`：分级超时——连接/TLS 5s、响应头 30s（判「慢探针·首字节超 30s，可能可用但响应慢」并释放锁）、总时长 120s context 兜底；`probeHTTP` 自定义 Transport 保留 `Proxy: http.ProxyFromEnvironment`；`failSummary` 按超时类型分类文案
+  - `internal/pool/pool.go`：`Candidate.ProbeOnConnected func() \`json:"-"\``，不参与 dispatch 序列化
+  - 对接方租约（`internal/pool/lease.go`）本就是 dispatch 快照用于上报鉴权，不是线路独占锁，不会锁死其他任务
+- 实测（`make test` 全绿）：慢 `gemini-4-hydrogen` 30.5s 返回「慢探针·首字节超 30s」期间，国内 `glm-4-flash` 1926ms、同厂商异模型 `gemini-3.5-flash-lite` 2190ms、异厂商 `openrouter/free` 1771ms 均 200；同线路重复点击 13ms 返回 409。`start-all.sh` 三段自检全绿，dispatch 91 条含 7 条 Google
+
+### [C-012] Google AI Studio 长期免费独立 tab 接入（8 条线路，需开代理 + 待填 Key）
+- 状态：已建好 tab/线路/价格，待用户在治理台该 tab 填入 Google AI Studio Key 后实拉模型清单并逐条探针验收
+- 上游：用户（「继续帮我接厂商：Google AI Studio 长期免费…」）→ 下游：用户 / 面板验收
+- 契约
+  - 厂商：`google-ai-studio` / `Google AI Studio（需开代理）`，OpenAI 兼容，`baseUrl=https://generativelanguage.googleapis.com/v1beta/openai`（**不得加入 `NO_PROXY`**，须走 7897 美国出口）
+  - 线路 8 条（优先级 1700–1770，排在 OpenRouter 1600–1650 之后，`jsonMode=true`、`timeoutMs=90000`、`enabled=true`、标签均带 `【需开代理】`、`keySource=none` 不进调度）：`gemini-4-hydrogen`、`gemini-helium`（12/19 新增 1M）、`gemini-3.8-flash`、`gemini-3.5-flash-lite`、`gemini-3.6-flash`、`gemini-3.1-flash-lite`、`gemma-4-31b-it`、`gemma-4-26b-a4b-it`
+  - 核对说明：用户所述 `gemini-3.8-flash-lite` 在官方模型页无此 ID（相近的是 TTS 专用 `gemini-3.8-flash-lite-tts`），故以实际免费层 Flash-Lite `gemini-3.5-flash-lite` / `gemini-3.1-flash-lite` 接入；其余 20 款中的 live / transcribe / TTS 类不适合 chat completions，未入池
+  - 价格：补 8 条 `$0`（`providerId=google-ai-studio`），备注按模型逐项限额、RPD 太平洋时间 00:00 重置、按项目而非 Key、Gemma 4 约 30 RPM / 14.4K RPD、免费层提示词可能用于改进 Google 产品（EEA/瑞士/英国除外）
+  - 备份：`pool-state.json.bak-before-google-20261226-1205`、`prices.json.bak-before-google-20261226-1205`
+  - 启动脚本 `start-all.sh` 自检扩展为「国内 / 海外·OR / 海外·GA」三段，Google 未填 Key 时打印 SKIP 提示
+- **12:12 用户填 Key 后实测分流**：`GET /v1beta/openai/models` 200（797ms，75 个模型，含全部 8 个录入 ID）证明 Key/代理/模型 ID 均正确。面板「测通失败 context deadline exceeded」根因是治理台探针固定 `probeTimeout=12s` 且请求 `max_tokens=1`，而 Gemini 4 / 3.7 等强制思考模型在 45s 内仍不返回 headers；`gemini-3.8-flash` 与两个 Gemma 4 则是 Google 免费层 `503 high demand`（与 OpenRouter 侧一致）。处置：停用 6 条并加标签 `【思考模型探针超时停用】`（`gemini-4-hydrogen`、`gemini-helium`、`gemini-3.6-flash`）或 `【上游高负载停用】`（`gemini-3.8-flash`、`gemma-4-31b-it`、`gemma-4-26b-a4b-it`）；按 12s 探针口径补测并新增 2 条实测可用免费线路 `gemini-flash-lite-latest`（1780）、`gemini-3-flash-preview`（1790）+ $0 价格。最终启用 4 条：`gemini-3.5-flash-lite`、`gemini-3.1-flash-lite`、`gemini-flash-lite-latest`、`gemini-3-flash-preview`，治理台探针全部 200（789–1254ms），dispatch 88 条含 4 条 Google。`start-all.sh` 三段自检（国内 / 海外·OR / 海外·GA）全绿。备份 `pool-state.json.bak-before-google-triage-20261226-1212`。注意此前 C-010 的 OpenRouter BYOK 绑定在 OpenRouter 服务端，不能复用为治理台直连 Key
+- **12:20 探针代码修复并重建治理台**：`internal/pool/probe.go` 将 `probeTimeout` 从 12s 提到 120s，并新增 `probeTimeoutFor(timeoutMs)`（单条探针不超过线路自身 `timeoutMs`，上限 120s）；`probeChat` 的 `max_tokens` 从 1 提到 64（思考模型会先耗光 1 token 预算导致无输出/超时；实测 `gemini-4-hydrogen` 在 `max_tokens=1` 下 >100s 超时，`max_tokens=64` 下 76.5s 返回 200）。`make test` 全绿后重建 `bin/lingua-ops` 并重启治理台（67686）。重测结果：`gemini-3.6-flash` 37.7s 200、`gemma-4-31b-it` 35.5s 200、`gemma-4-26b-a4b-it` 2.0s 200，已去掉停用标签并重新启用；`gemini-4-hydrogen` / `gemini-helium` 的 `timeoutMs` 放宽到 120000；`gemini-4-hydrogen` 放宽到 120s 后 70.8s 返回 503 high demand（超时已解除，剩上游容量问题），与 `gemini-helium`、`gemini-3.8-flash` 三条统一加 `【上游高负载停用】` 保持停用；当前启用 7 条 Google 线路（探针均 200），dispatch 91 条含 7 条 Google，`start-all.sh` 三段自检全绿
+
+### [C-011] 本地统一启动脚本固化代理规则（开代理不误伤本地服务 + 海外模型自检）
+- 状态：已交付（`/Users/zhua/workSpace/projects/start-all.sh`，已实跑通过）
+- 上游：用户（「一定要记住每次启动时，开代理不要误伤本地服务，同时还要保证对接的国外厂商的模型可用」）→ 下游：所有后续启动/接手者
+- 契约
+  - 唯一启动入口：`cd ~/workSpace/projects && ./start-all.sh`（已 chmod +x）；禁止绕过脚本裸启 `npm start` / `./bin/lingua-ops`，否则代理口径可能不一致
+  - 代理探测：优先 `PROXY_URL`，其次读 macOS `networksetup -getsecurewebproxy`，再回退 `7897/7890/1087`；用 `curl -x <cand> https://ipinfo.io/json` 校验出口，跳过 CN 出口（Google AI Studio BYOK 会被 400 拒）
+  - 注入口径：`HTTPS_PROXY/HTTP_PROXY/https_proxy/http_proxy = 探测到的代理`、`NODE_USE_ENV_PROXY=1`（Node 24 内置 undici EnvHttpProxyAgent，无需装包）；通过 `PROXY_EXPORT_SH` 在各服务 `source .env` **之后** eval 覆盖，避免 .env 旧值反盖
+  - 直连白名单 `NO_PROXY_HOSTS`：本地 `127.0.0.1,localhost,::1` + 全部国内厂商域名（`open.bigmodel.cn`、`ark.cn-beijing.volces.com`、`ws-ds0kl07eyajkjn3m.cn-beijing.maas.aliyuncs.com`、`tokenhub.tencentmaas.com`、`spark-api-open.xf-yun.com`、`maas-api.cn-huabei-1.xf-yun.com`、`api.siliconflow.cn`、`api.qnaigc.com`、`api.xiaomimimo.com`、`maas.qianwenaiapi.com`）；脚本还会从治理台 `/api/pool/providers` 保守补充漏登记的 `.cn` / 国内云域名。**新增国内厂商域名必须同步加入三份 .env 与本清单，切勿把 openrouter.ai 等海外域名写进 NO_PROXY**
+  - Node 版本：自动前置 `/usr/local/bin/node`（v24.12.0，ABI 137），避免沙箱 PATH 中 Node 22 触发 waiyu-baodian 的 nodeGuard
+  - 启动后自检 `verify_pool()`：对国内 `glm-4-flash` 与海外 `openrouter/free`（各取一条有 Key 的启用线路）跑 `/api/pool/lines/<id>/test`，失败时打印醒目告警
+- 验收：实跑 `./start-all.sh` 输出「代理 `http://127.0.0.1:7897`（出口 US Los Angeles）」、国内 `glm-4-flash` 324ms OK、海外 `openrouter/free` 553ms OK；三服务 8787/4399/4577 均 200；三份 .env 的 NO_PROXY 已补齐 `maas-api.cn-huabei-1.xf-yun.com`
+
+### [C-010] OpenRouter :free 独立 tab 接入 5 条免费线路（注明需开代理）
+- 状态：已交付（数据已上线，待用户填 Key + 开代理后验收）
+- 上游：用户（「4 个免费端点都点了没反应，还有别的办法吗」→ 选定 OpenRouter :free）→ 下游：用户 / 面板验收
+- 分支 / 工作区：`main`（未提交；仅改池运行态数据，Go/前端代码一行未改）
+- 契约
+  - 范围：①新增厂商 `openrouter`（tab 名 `OpenRouter（需开代理）`，OpenAI 兼容，baseUrl `https://openrouter.ai/api/v1`）；②登记 5 条官方 $0 免费线路；③tab 名、线路标签、价格备注三处注明「需开代理」
+  - 边界：不填 API Key（无 Key 不进调度）；不建资源包；不改调度/冷却算法；不改消费方代理；不改动 InferX 的 4 条停用占位线
+  - 接口 / 数据口径：走治理台管理 API `POST /api/pool/providers`、`POST /api/pool/lines`、`PUT /api/pool/prices`；5 条线路 `modality=llm`、`jsonMode=true`、`timeoutMs=90000`、`priority=1600..1640`（排在全部启用线路之后做兜底）、`enabled=true`、`keySource=none`
+  - 验收标准：①面板出现 OpenRouter tab 且 5 条线；②dispatch 无 Key 时不含 OpenRouter；③价格表 5 条 $0 不被占位价覆盖
+- 交付物
+  - 改动文件：`data/pool/pool-state.json`、`data/pool/prices.json`（均经管理 API 写入）；备份 `pool-state.json.bak-before-openrouter-20261226-1128`、`prices.json.bak-before-openrouter-20261226-1128`
+  - 证据：实拉 `GET https://openrouter.ai/api/v1/models` 共 490 个模型、18 个 $0 条目；线上 providers=12 / openrouter=5 条（1600 `openrouter/free`、1610 `google/gemma-4-31b-it:free`、1620 `z-ai/glm-5.3:free`、1630 `nvidia/nemotron-3.5-super-vl:free`、1640 `nvidia/nemotron-3.5-lightning:free`，均 `key=none`）；`dispatch?project=langutv&profile=balanced` 81 条候选中 openrouter=0；prices 21 条含 openrouter 5 条 $0；JSON 合法，面板 `/` 200
+- 备注（坑、待确认项）：
+  - OpenRouter 免费额度 20 RPM / 50 RPD，累计充 $10 后升至 1000 RPD；账户负余额时 `:free` 也会报 402；免费模型列表会变动，上线前需复核 `/api/v1/models`
+  - 代理落点同 C-009：治理台 Go 探针认 `HTTPS_PROXY`，消费方 Node 22 原生 `fetch` 不认，需 undici `EnvHttpProxyAgent` 或 Node 24 `NODE_USE_ENV_PROXY=1`
+  - `openrouter/free` 为自动路由，若消费方要求 `jsonMode=true` 且路由到不支持 `response_format` 的模型时可能 400，实测异常可单独把该线 `jsonMode` 调 false
+  - **11:31 用户填 Key 后实测排障**：3 条通过（`openrouter/free` 1791ms、Super VL 1195ms、Lightning 965ms）；`google/gemma-4-31b-it:free`（Google AI Studio）与 `z-ai/glm-5.3:free`（Decart，`overloaded`，`retry_after_seconds=5`）均 HTTP 429，完整错误显示 `limit_source=upstream_provider_shared_pool`、`is_byok=false`，属 OpenRouter 上游共享池限流，非 Key/代理/配置问题。已停用这 2 条并加标签 `【上游限流停用】`（不含 C-008 额度关键词），dispatch 84 条候选中仅留 3 条可用 openrouter 线路；`openrouter/free` 实测会自动路由到未限流的 `nvidia/nemotron-3.5-lightning:free`。上游恢复后可手动重新启用并测通
+  - **11:45 BYOK 绑定后第二层卡点（地区限制）**：用户按 `docs/openrouter-byok-google-ai-studio-2026-12-26.md` 绑定自有 Google AI Studio Key 并在浏览器测通 Gemma 4 31B / 26B A4B。用治理台已存 OpenRouter Key 直连复测两个模型，均返回 `is_byok: true`（BYOK 生效）但 HTTP 400 `User location is not supported for the API use`（`FAILED_PRECONDITION`）。本机出口 IP 为 `123.117.16.129`（北京联通，CN）；OpenRouter 会向 Google 回传客户端地区信息，浏览器走支持地区代理故能通，治理台/消费方进程出口在不支持地区故被拒。结论：BYOK 绑定正确，需让**服务进程**出口落在 Google AI Studio 支持地区（如美国）后，才能启用 `google/gemma-4-31b-it:free` 及新增 `google/gemma-4-26b-a4b-it:free`；在此之前保持停用，避免 400 冷却
+  - **11:56 服务侧代理落地（地区限制已解除）**：找到系统代理为 Clash Verge `verge-mih` 监听 `127.0.0.1:7897`（出口 US Los Angeles `144.34.187.37`）。三份 `.env`（lingua-ops / waiyu-baodian / waiyu-dialogue-studio）均写入 `HTTPS_PROXY`/`HTTP_PROXY` 及小写变量 = `http://127.0.0.1:7897`，并配 `NO_PROXY` 保留本地 8787 与全部国内厂商域名直连；两个消费方额外加 `NODE_USE_ENV_PROXY=1`（Node 22.23.4 内置 undici EnvHttpProxyAgent，日志已见 `[UNDICI-EHPA]` 警告即生效，无需改代码/装包）。重启三服务：治理台 pid 50137、languageTV 50760（4577）、waiyuBaodian 51222（4399，需 `PATH=/usr/local/bin:$PATH` 用 Node 24.12.0 启动），`.run/*.pid` 已同步。验收：探针 `glm-4-flash` 594ms、`openrouter/free` 1809ms、`google/gemma-4-26b-a4b-it:free` 688ms 全 200；新增 26B A4B 线路（priority 1650）+ $0 价格条目，dispatch 85 条含 4 条 openrouter。`google/gemma-4-31b-it:free` 地区 400 已消失，但 Google 免费层仍偶发 `503 high demand`，暂保持停用待恢复。文档 `docs/openrouter-byok-google-ai-studio-2026-12-26.md` 已补第 7 节
+  - **12:02 完整重启与模型验收**：`./stop-all.sh && ./start-all.sh` 后按同口径托管拉起三服务（治理台 55573、waiyuBaodian 55772、languageTV 55768，`.run/*.pid` 同步）。国内 `glm-4-flash` 613ms、`openrouter/free` 10827ms、Super VL 791ms、Lightning 646ms 均 200；`google/gemma-4-26b-a4b-it:free` 连续两次 Google 免费层 `503 high demand`（`is_byok: true`，非配置问题），已临时停用并加 `【上游高负载停用】` 标签（不含 C-008 额度关键词），待 Google 侧恢复后手动启用。dispatch 84 条候选中 openrouter 保留 3 条稳定可用
+
+### [C-009] InferX 独立 tab 接入 4 个 $0 端点（注明需开代理）
+- 状态：已交付（数据已上线，待用户填 Key + 开代理后验收）
+- 上游：用户（「单独开一个 tab，接到模型池中，注明要开代理」）→ 下游：用户 / 面板验收
+- 分支 / 工作区：`main`（未提交；仅改池运行态数据，Go/前端代码一行未改）
+- 契约
+  - 范围：①新增厂商 `inferx`（tab 名 `InferX（需开代理）`，OpenAI 兼容，baseUrl `https://model.inferx.net/v1`）；②登记官方定价页 4 个 $0 端点；③tab 名、线路标签、价格备注三处注明「需开代理」
+  - 边界：不填 API Key（无 Key 不进调度）；不建资源包（$0 限时促销无固定额度）；不改调度/冷却算法；不消费方改造代理
+  - 接口 / 数据口径：走治理台管理 API `POST /api/pool/providers`、`POST /api/pool/lines`、`PUT /api/pool/prices`；4 条线路 `modality=llm`、`jsonMode=true`、`timeoutMs=90000`、`priority=640..670`、`enabled=true`、`keySource=none`
+  - 验收标准：①面板出现 InferX tab 且 4 条线；②dispatch 无 Key 时不含 InferX；③价格表 4 条 $0 不被占位价覆盖
+- 交付物
+  - 改动文件：`data/pool/pool-state.json`、`data/pool/prices.json`（均经管理 API 写入）；备份 `pool-state.json.bak-before-inferx-20261226-1115`、`prices.json.bak-before-inferx-20261226-1115`
+  - 证据：官方定价页 4 个 $0 端点核对；线上 providers=11 / inferx=4 条（640 deepseek-v4-flash、650 Qwen3.6-35B-A3B-FP8、660 Qwen3.6-27B-FP8、670 gemma-4-31B-it-fp8，均 `key=none`）；`dispatch?project=langutv&profile=balanced` 81 条候选中 inferx=0；prices 16 条含 inferx 4 条 $0
+- 备注（坑、待确认项）：
+  - InferX 需登录控制台取租户 API Key（无 Key 返回 `401 no tenant context`）；$0 为限时促销，官方不承诺截止日，促销结束需及时停用线路避免转按量计费
+  - 代理要求落在**真正发请求的进程**：治理台 Go 探针自动认 `HTTPS_PROXY`；两个消费方（Node 22 原生 `fetch`）默认不认代理环境变量，需配 undici `EnvHttpProxyAgent` 或升级 Node 24 并开 `NODE_USE_ENV_PROXY=1`，否则填 Key 后仍会超时/冷却
+  - 标签后缀 `【需开代理】` 不含额度关键词，不会被 D-008/C-008 的额度停用标记逻辑误摘
+  - **11:17 实测排障**：用户填入 Admin → Apikeys 的 key 后，旧 baseUrl `https://model.inferx.net/v1` 报 `401 tenant tn-yemb9jl5sb is not allowed on provider API`（官方文档过时的 provider API 路径）；改为 `https://model.inferx.net/endpoints/v1` 后 401 消失，但 4 个模型（连付费端点一起）均 404 `endpoint not found`，`GET /endpoints/v1/models` 返回空列表，公开 catalog 页均显示「no longer published」。结论：该租户尚未开通/分配任何可用端点，需登录 InferX 控制台在端点页开通并按 Client Setup 复制租户级 Base URL + Model Name。已把 4 条线设为 `enabled=false` 并加标签 `【待开通端点】`，防止带 Key 下发后立即 404 冷却
+  - **11:26 最终结论（免费促销已下线，非用户操作问题）**：用户反馈控制台 4 个端点点击无反应。官网首页公告「We temporarily moved this endpoint from free to 70% off while we add GPU capacity」，公开 catalog 显示 `No endpoints are available right now`，免费目录 freeinference.dev 自 12-08 起将 InferX 标为 `deprecated` / `zero active $0 models`。营销页 `/endpoints` 仍标 Free 属页面滞后。仅剩向 `team@inferx.net` / Discord 问恢复时间，或转 50%–70% 折扣付费端点；4 条停用线保留占位不进调度
+
 ### [C-008] 额度停用标记自动跟随线路状态：qwen4-35b-a3b / qwen3.5-ocr 已实测恢复
 - 状态：已交付（新代码已上线：二进制已重建、8787 已重启；两条线探针实测自动恢复），待用户面板确认
 - 上游：用户拍板「qwen4-35b-a3b 可以恢复启用；标签应该随着线路走，出过内容就该恢复启用」→ 下游：用户 / 面板验收
@@ -437,3 +525,85 @@ git worktree add ../proj-qoder -b refactor/T-002-export-layer
 - **交付物**：（待填）
 
 - **备注**：这是"行为不变"的重构，最容易出错的地方是偷偷改了字段顺序。
+
+### [C-015] 资源域水位只读接口 + 面板（vendor:modelType:tier 可观测）
+- 状态：已实现并验收
+- 上游：C-014 二维隔离 → 下游：治理台「模型池」页资源域水位面板
+- 改动文件：
+  - `internal/pool/api.go`：新增 `GET /api/pool/gates`（admin），`probeGateInfo()` 快照（含 inflight 线路 ID）
+  - `internal/pool/gate.go`：`GateInfo()` 按 key 排序稳定输出
+  - `internal/pool/gate_test.go`：新增 `TestGateInfoReportsWatermark`、`TestGateInfoSortedAndIndependent`
+  - `web/src/api/types.ts`、`web/src/api/client.ts`：`PoolResourceGate` / `PoolProbeGate` / `PoolGates` 与 `api.poolGates()`
+  - `web/src/pages/Pool.tsx`：新增资源域水位面板（5s 刷新，`.bar` 水位条 + 测通故障域 chip）
+- 证据：`make test` 全绿；`npm run build` 通过（新 bundle `index-BbxEVYIB.js`）；实测慢探针 `gemini-4-hydrogen` 期间 `google-ai-studio:llm:slow 0/1`、probe `gemini-4-hydrogen inUse=1 inflight=1`，国内 `glm-4-flash` 同步 200；探针结束水位归零。
+
+### [C-016] 测通前端超时对齐服务端分级超时 + 服务掉线误报排查
+- 状态：已实现并验收
+- 现象：面板点测通报「测通失败：无法连接服务台，请确认服务端已启动」
+- 排查：13:27:15 后 8787 / 4577 确实已退出（会话托管的后台任务在新一轮对话开始时被回收，进程树随宿主 shell 一起终止），4399 因 npm 子进程成孤儿仍在监听 → 前端 fetch 失败命中 offline 文案。另发现前端 `request()` 全局 15s 超时与服务端探针分级超时（首字节 30s、总 120s）不匹配：慢模型（思考模型/海外链）会被前端提前 abort，误报「请求超时」。
+- 改动：`web/src/api/client.ts` 的 `request()` 增加 `timeoutMs` 参数（默认 15000，随重试透传），`poolTestLine` 放宽到 135000ms（> 服务端 120s 上限）；abort 提示带上具体秒数。
+- 持久化尝试：写 `~/Library/LaunchAgents/cn.waiyu.{lingua-ops,baodian,langutv}.plist`（source .env 后 exec，KeepAlive）但本机 `launchctl bootstrap` 返回 `5: Input/output error`（连最简 plist 也失败），无法由会话内加载；已还原原 `cn.waiyu.langutv.plist`、移除新增两个 plist。会话托管的后台任务仍会在新对话轮次被回收——需要长期常驻时请在用户自己的终端执行 `~/workSpace/projects/start-all.sh`。
+- 证据：`npm run build` 通过（新 bundle `index-BkHO5vJq.js`）；`make test` 全绿；重启后三服务 200，`glm-4-flash` 测通 1665ms 200。
+
+### [C-017] 接入 Groq 长期免费层（待填 Key）
+- 状态：厂商与线路已建，待填 Key 后测通
+- 厂商：`groq`（name `Groq（需开代理）`，protocol `openai`，baseUrl `https://api.groq.com/openai/v1`）
+- 线路（enabled，keySource=none 暂不进调度，填 Key 后生效）：
+  - llm 1800 `openai/gpt-oss-120b`、1810 `openai/gpt-oss-20b`、1820 `qwen/qwen3.8-27b`
+  - asr 1830 `whisper-large-v3`（走 `/audio/transcriptions` 探针）
+- 价格：token 三模型 $0；whisper 按 second 与 request 两条 $0（组织级限额 30 RPM · 1,000 RPD · 8,000 TPM · 200,000 TPD；Whisper 2,000 次/天 + 28,800 秒/天）
+- 代理：`api.groq.com` 直连 403、经 7897 代理 401（无 Key 预期）→ 必须走代理，未加入 NO_PROXY
+- 备份：`data/pool/pool-state.json.bak-before-groq-20261226-1345`、`prices.json.bak-before-groq-20261226-1345`
+
+### [C-018] 智谱 Z.AI 国际站独立 tab 接入 3 个长期免费模型（国内直连，与国内智谱隔离）
+- 状态：已交付（数据已上线并重启治理台，待用户填 Key 后测通）
+- 上游：用户（「智谱国际站新加厂商tab，加好后重启，我去填写Key」）→ 下游：用户 / 面板验收
+- 分支 / 工作区：`main`（未提交；池运行态数据 + 三份 .env + `start-all.sh` 白名单）
+- 契约
+  - 范围：①新增厂商 `zai-intl`（tab 名 `智谱 Z.AI 国际站（直连）`，OpenAI 兼容，baseUrl `https://api.z.ai/api/paas/v4`），与国内 `zhipu`（`open.bigmodel.cn`）分 tab、分 Key、分免费清单；②登记 3 条长期免费线路；③`api.z.ai` 加入三份 .env 与 `start-all.sh` 的 NO_PROXY 直连白名单
+  - 边界：不填 Key（keySource=none 不进调度）；不建资源包；不改调度/探针算法；不动国内 zhipu tab 任何线路
+  - 接口 / 数据口径：走管理 API `POST /api/pool/providers`、`POST /api/pool/lines`、`PUT /api/pool/prices`（本机 `APP_API_TOKEN` 为空，管理接口免鉴权）
+  - 线路：1840 `glm-4.7-flash`（200K 上下文 / 128K 输出、默认思考）、1850 `glm-4.5-flash`（128K）、1860 `glm-4.6v-flash`（视觉，128K）；全部 `modality=llm`、`jsonMode=true`、`timeoutMs=90000`、`priority=1840..1860`（排在 Groq 之后兜底）、`enabled=true`、`keySource=none`
+  - 价格：3 条 $0（`providerId=zai-intl`），不占位
+- 交付物
+  - 改动文件：`data/pool/pool-state.json`、`data/pool/prices.json`（均经管理 API 写入）；备份 `pool-state.json.bak-before-zai-intl-20261226-1408`、`prices.json.bak-before-zai-intl-20261226-1408`；`lingua-ops/.env`、`waiyu-baodian/.env`、`waiyu-dialogue-studio/.env`、`../start-all.sh` 的 NO_PROXY 补 `api.z.ai`
+  - 证据：线上 providers=15、zai-intl=3 条、prices=40 含 3 条 $0；`api.z.ai` 直连 `GET /models` 0.29s 401（无 Key 正常鉴权响应）、经 7897 亦 401 → 国内可直连；`./start-all.sh` 重启后 8787/4399/4577 均 200，自检 国内 `glm-4-flash` 1535ms、OR `openrouter/free` 1736ms、GA `gemini-3.5-flash-lite` 3645ms 全 200；新治理台进程 NO_PROXY 含 `api.z.ai`
+- 备注（坑、待确认项）：
+  - **两站互相独立**：`zai-intl` ≠ `zhipu`，Key 不互通（交叉用 401），免费清单也不同（国际站仅 `glm-4.7-flash / glm-4.5-flash / glm-4.6v-flash`；国内站另有 `glm-4v-flash`、`glm-z1-flash`、`cogview-3-flash` 等）
+  - 免费层约 1 请求/秒、~1,000 请求/天、动态并发限流；并发保持 1～3，遇 429/1305 退避
+  - **重启坑**：本机托管拓扑里 `lingua-ops`（8787）是 `waiyu-baodian`（4399）的父进程（孤儿被重挂），`kill 8787` 会连带 4399 退出 → 必须用 `./start-all.sh` 一起拉起（4577 在监听会自动跳过）
+  - `glm-4.7-flash` 默认开启思考（`thinking.type=enabled`），测通探针 `max_tokens=64`；若填 Key 后测通报空/超时，可调大探针或给该线加 `params` 关闭思考再试
+
+### [C-019] zai-intl 三条线路默认关思考（params.thinkingDefault=off）
+- 状态：已交付并测通（用户已填 Key）
+- 上游：用户（「已知它默认开启思考的话，那你就先默认关掉呗」）→ 下游：用户
+- 分支 / 工作区：`main`（未提交；含前序 C-017/C-018 未提交改动）
+- 契约
+  - 线路参数 `params.thinkingDefault=off` 写入 1840/1850/1860 三条 zai-intl 线路（经 `PATCH /api/pool/lines/{id}`）
+  - 调度：`withThinking` 在画像 auto（balanced/vision）时也落实线路级默认 → `candidate.thinking=off`；deep 画像显式 `on` 覆盖；始终思考线路（glm-5 系）不标 off
+  - 探针：`probeChat` 对 `thinkingDefault=off` 的线路附带 `"thinking":{"type":"disabled"}`（否则 64 token 预算被思考吃光）
+  - 调用方：`waiyu-baodian` 与 `waiyu-dialogue-studio` 的 `thinkingPatch` 白名单纳入 `zai-intl`（与 `zhipu` 同协议但不同厂商 id，互不影响；仍不与国内智谱共用任何 Key）
+- 交付物
+  - 改动：`internal/pool/scheduler.go`（`lineThinkingDefaultOff` + `withThinking`）、`internal/pool/probe.go`（`probeChat`）、`internal/pool/pool_test.go`（新增 `TestWithThinkingLineDefaultOff`）、`waiyu-baodian/server/src/services/llm.ts`、`waiyu-dialogue-studio/server/src/services/llm.ts`
+  - 重建 `bin/lingua-ops`；`./stop-all.sh` → `./start-all.sh` 重启三服务；备份 `pool-state.json.bak-before-zai-thinkingoff-20261226-1415`、`prices.json.bak-before-zai-thinkingoff-20261226-1415`
+  - 证据：`go vet ./internal/pool`、`go test ./internal/pool` 通过；两服务 `tsc --noEmit` 通过；dispatch（宝典项目令牌）balanced/interactive 三条 `thinking=off`、deep 为 `on`（仅文本两条）；重启后自检 国内 glm-4-flash 1667ms / OR 11845ms / GA 4402ms 全 200；重测 zai-intl：4.7-flash 4788ms、967ms 通过，4.5-flash 3113ms，4.6v-flash 6081ms
+- 备注（坑、待确认项）：
+  - Z.AI 官方 Thinking Mode 文档确认 GLM-4.7 系默认开启思考、`thinking:{type:"disabled"}` 可关；GLM-5.4/5.3 系强制思考不可关
+  - 首次重测 glm-4.7-flash 出现 30s 慢探针（首字节超时），随后一次 429 `code=1305 The service may be temporarily overloaded` → 免费层上游拥塞，属偶发，退避重试即可，不是参数错误
+
+### [C-020] 治理台全局默认关思考（thinkingDefault 升级为全局策略，调用方按需开启）
+- 状态：已交付并实测验证（重启三服务、探针全绿）
+- 上游：用户（「治理台负责测通和维护模型资源多，大部分模型思考模式都关掉就行；调用方按需、按场景适度开启」）→ 下游：用户
+- 契约
+  - **全局默认**：`defaultThinkingOff` —— 凡 `CapabilitiesOf(...).Thinking == ThinkingToggleable` 的模型，在画像不指定思考（balanced/vision 等 auto）时，dispatch 统一下发 `thinking="off"`；`interactive`/`long-output` 原本就是 `off`；`deep` 画像显式 `on` 不变。
+  - **例外保护**：始终思考的模型（glm-5 系、reasoner、*-thinking、o1/o3、qwq，或 LastError 有「思考占满」证据）保持 `thinking=""`，不下发 off（避免上游 400）。
+  - **单线豁免/强制**：`line.params.thinkingDefault` 支持 `off|on`；设 `on` 时线路在 auto 画像下显式下发 `on`（豁免全局默认）。zai-intl 三条线 C-019 写入的 `thinkingDefault=off` 保留。
+  - **测通探针**：`probeThinkingParamProviders = {zhipu, zai-intl, hunyuan, xiaomi-mimo}`；只对这几家下发 `thinking:{type:"disabled"|"enabled"}`（受线路 thinkingDefault 控制）；其它平台探针仍只发 `max_tokens=64` 原参数，避免 OpenAI/Gemini 400 unknown param。
+  - **调用方本地池一致性**：宝典 `lineCaps.ts` 的 `PROFILE_RULES.balanced.thinking` 由 `'auto'` 改 `'off'`（仅影响本地回落池；remote 候选已由治理台下发 `thinking`）；languageTV `thinkingPatch` 非 deep 且未显式指定时回落 `'off'`。两家 `thinkingPatch` 白名单仍为 mimo/zhipu/zai-intl/hunyuan（glm-5 走 `reasoning_effort:low`），非白名单平台不乱发参数。
+  - 调用方「按需开思考」现有口子：按节点映射画像（如 `deep`）或请求显式传 `thinking: 'on'`。
+- 交付物
+  - 改动：`internal/pool/scheduler.go`（`defaultThinkingOff`/`lineThinkingParam`/`withThinking`）、`internal/pool/probe.go`（`probeThinkingParamProviders` + `probeChat`）、`internal/pool/pool_test.go`（`TestWithThinkingDefaultOff`、`TestProbeChatThinkingPayloadByProvider`）、`internal/pool/reliability_test.go`（`TestThinkingDirective` 更新 balanced 预期）；`waiyu-baodian/server/src/services/lineCaps.ts`、`waiyu-dialogue-studio/server/src/services/llm.ts`。
+  - 备份：`data/pool/pool-state.json.bak-before-global-thinkingoff-20261226-1424` 与 prices 同名备份；重编 `bin/lingua-ops`，`./stop-all.sh` → `./start-all.sh`。
+  - 证据：`go test ./...` 全过；两服务 `tsc --noEmit` 通过；languageTV `tests/llm-budget.test.ts`、`tests/llmMetrics.test.ts`（17 项）与 `scripts/check-profiles.ts`（14 项）通过。dispatch（宝典令牌）：balanced 97 条里 84 off / 13 auto（思考不可关等），interactive 81 条全 off，deep 94 条全 on。真实测通：白名单 5 条（glm-4-flash 3605ms、glm-4v-flash 1203ms、zai-intl 三条 3315/11738/10493ms）+ 对照 3 条（groq 805ms、openrouter 10896ms、google 1477ms）全部 OK；三服务健康 200。
+- 备注（坑、待确认项）：
+  - 「默认关」对非白名单平台只是 `candidate.thinking='off'`，**请求体不会自动带关闭参数**（那些平台不支持或不统一 `thinking:{type}`），上游仍按其自身默认；若后续要对某平台（如 DeepSeek / Qwen / OpenRouter reasoning）也强制关，先实测参数再加白名单。

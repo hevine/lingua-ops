@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -36,9 +37,37 @@ type API struct {
 	logger   *slog.Logger
 	onEvent  EventSink
 	mux      *http.ServeMux
-	// probeMu 串行化「测通」：面板重复点击/多人同时点会把上游打成并发探测，
-	// 既浪费额度也让结果互相干扰。
-	probeMu sync.Mutex
+	// 测通准入按故障域拆分，不用全局唯一锁：
+	// 锁键对齐「厂商 × 模型类型 × 模型」（vendor:modelType:modelId），
+	// 类型层必选，LLM / image / tts / asr / video 各自独立。
+	probeGates sync.Map // map[probeDomainKey]*probeGate
+	// 资源域按「厂商 × 模型类型」二维隔离，类型内部再做快慢分离：
+	// 慢模型只占自己的小信号量，生图/视频的提交许可与 LLM 完全无关。
+	limiter ResourceLimiter
+}
+
+// probeGate 是单个故障域（vendor:modelType:modelId）的测通准入器。
+type probeGate struct {
+	// mu 只保护 inflight 字典（临界区微秒级），持有时间不与探针总时长绑定。
+	mu       sync.Mutex
+	inflight map[string]bool
+	// sem 为模型级信号量：同一模型同时只放 1 个探测，拿不到即快速失败，不排队。
+	sem chan struct{}
+}
+
+type probeDomainKey struct{ provider, modality, model string }
+
+const modelProbeConcurrency = 1
+
+func (a *API) gateFor(provider, modality, model string) *probeGate {
+	if modality == "" {
+		modality = ModalityLLM
+	}
+	v, _ := a.probeGates.LoadOrStore(probeDomainKey{provider: provider, modality: modality, model: model}, &probeGate{
+		inflight: map[string]bool{},
+		sem:      make(chan struct{}, modelProbeConcurrency),
+	})
+	return v.(*probeGate)
 }
 
 // NewAPI builds the /api/pool/ handler. apiToken is the console-wide token
@@ -78,6 +107,9 @@ func NewAPI(mod *Module, apiToken string, logger *slog.Logger) *API {
 	mux.HandleFunc("PATCH /api/pool/projects/{id}", a.write(a.admin(a.patchProject)))
 	mux.HandleFunc("DELETE /api/pool/projects/{id}", a.write(a.admin(a.deleteProject)))
 	mux.HandleFunc("GET /api/pool/stats", a.admin(a.stats))
+	// 资源域水位（只读诊断快照）：按 vendor:modelType:tier 展示并发许可占用，
+	// 以及测通故障域当前在跑的线路。面板「资源域水位」直接消费。
+	mux.HandleFunc("GET /api/pool/gates", a.admin(a.gates))
 	// cost panel（【LanguTV 成本管理】）：价格表 + 成本聚合
 	mux.HandleFunc("GET /api/pool/prices", a.admin(a.listPrices))
 	mux.HandleFunc("PUT /api/pool/prices", a.write(a.admin(a.replacePrices)))
@@ -500,12 +532,49 @@ func (a *API) testLine(w http.ResponseWriter, r *http.Request) {
 	} else {
 		defer r.Body.Close()
 	}
-	if !a.probeMu.TryLock() {
-		httpx.Fail(w, r, apperr.Conflict("probe_busy", "已有一次测通在进行，稍后再试"))
+	lineID := r.PathValue("id")
+	view, err := a.mod.LineView(lineID)
+	if err != nil {
+		httpx.Fail(w, r, err)
 		return
 	}
-	defer a.probeMu.Unlock()
-	result, err := a.mod.TestLine(r.PathValue("id"), body.Generate)
+	gate := a.gateFor(view.ProviderID, view.Modality, view.Model)
+	// 第一层：短临界区登记「谁在探测」，锁立刻释放，不覆盖探针执行过程。
+	gate.mu.Lock()
+	if gate.inflight[lineID] {
+		gate.mu.Unlock()
+		httpx.Fail(w, r, apperr.Conflict("probe_busy", "该线路已有测通在进行，稍后再试"))
+		return
+	}
+	gate.inflight[lineID] = true
+	gate.mu.Unlock()
+	defer func() {
+		gate.mu.Lock()
+		delete(gate.inflight, lineID)
+		gate.mu.Unlock()
+	}()
+
+	// 第二层：先拿模型许可（容量 1），拿不到立刻返回，不排队。
+	select {
+	case gate.sem <- struct{}{}:
+		defer func() { <-gate.sem }()
+	default:
+		httpx.Fail(w, r, apperr.Conflict("probe_busy", "该模型已有测通在进行，稍后再试"))
+		return
+	}
+
+	// 第三层：按「厂商 × 模型类型」资源域申请许可（类型内部快慢分离），
+	// 连接建立即释放：同一厂商的生图/视频/语音不会堵住 LLM，
+	// 慢模型也只占慢桶的小信号量，不饿死快桶。
+	releaseResource, ok := a.limiter.TryAcquire(view.ProviderID, view.Modality, view.Model)
+	if !ok {
+		httpx.Fail(w, r, apperr.Conflict("probe_busy",
+			fmt.Sprintf("资源域 %s 测通并发已满，稍后再试", LockKey(view.ProviderID, view.Modality, ""))))
+		return
+	}
+	defer releaseResource()
+
+	result, err := a.mod.TestLine(lineID, body.Generate, releaseResource)
 	if err != nil {
 		httpx.Fail(w, r, err)
 		return
@@ -718,6 +787,53 @@ func (a *API) deleteProject(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) stats(w http.ResponseWriter, r *http.Request) {
 	httpx.OK(w, a.mod.StatsDetailed(httpx.ParseIntParam(r, "days", 14)))
+}
+
+// ---- 资源域水位（厂商 × 模型类型 × 快慢档 二维隔离的只读快照） ----
+
+// probeGateInfo 返回测通故障域（vendor:modelType:modelId）当前占用的快照。
+func (a *API) probeGateInfo() []map[string]any {
+	out := []map[string]any{}
+	a.probeGates.Range(func(k, v any) bool {
+		key := k.(probeDomainKey)
+		gate := v.(*probeGate)
+		gate.mu.Lock()
+		inflight := make([]string, 0, len(gate.inflight))
+		for id := range gate.inflight {
+			inflight = append(inflight, id)
+		}
+		gate.mu.Unlock()
+		sort.Strings(inflight)
+		out = append(out, map[string]any{
+			"key":      LockKey(key.provider, key.modality, key.model),
+			"vendor":   key.provider,
+			"type":     key.modality,
+			"model":    key.model,
+			"capacity": modelProbeConcurrency,
+			"inUse":    len(gate.sem),
+			"inflight": inflight,
+		})
+		return true
+	})
+	sort.Slice(out, func(i, j int) bool { return fmt.Sprint(out[i]["key"]) < fmt.Sprint(out[j]["key"]) })
+	return out
+}
+
+// gates: GET /api/pool/gates —— 资源域并发水位 + 测通故障域快照（只读，不改状态）
+func (a *API) gates(w http.ResponseWriter, r *http.Request) {
+	httpx.OK(w, map[string]any{
+		"resources": a.limiter.GateInfo(),
+		"probes":    a.probeGateInfo(),
+		"limits": map[string]int{
+			"probePerModel": modelProbeConcurrency,
+			"llmFast":       resourceCapacityFor(ModalityLLM, TierFast),
+			"llmSlow":       resourceCapacityFor(ModalityLLM, TierSlow),
+			"image":         resourceCapacityFor(ModalityImage, TierFast),
+			"video":         resourceCapacityFor(ModalityVideo, TierFast),
+			"tts":           resourceCapacityFor(ModalityTTS, TierFast),
+			"asr":           resourceCapacityFor(ModalityASR, TierFast),
+		},
+	})
 }
 
 // ---- cost panel --------------------------------------------------------------

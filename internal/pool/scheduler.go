@@ -698,11 +698,47 @@ func (m *Module) dispatch(profile RunProfile, exclude map[string]bool, allowed m
 	return withThinking(interleaveByClass(accepted, urgencyClass), profile), stoppedModels, false
 }
 
-// withThinking 把画像的思考策略翻译成候选上的显式指令。
+// lineThinkingParam 读取线路参数里显式声明的默认思考模式（params.thinkingDefault: off|on），
+// 空串表示未声明。用于单条线路覆盖治理台「默认关思考」的全局策略。
+func lineThinkingParam(c Candidate) string {
+	if c.Params == nil {
+		return ""
+	}
+	v, _ := c.Params["thinkingDefault"].(string)
+	switch v = strings.ToLower(strings.TrimSpace(v)); v {
+	case "on", "off":
+		return v
+	}
+	return ""
+}
+
+// defaultThinkingOff 治理台全局默认：凡「思考可开关」的模型默认关思考 ——
+// 治理台主要负责测通与模型资源维护，常规调度默认不烧思考预算、也不让思考吃满
+// max_tokens 导致正文为空；需要思考的调用方按场景（如 deep 画像）显式开启。
+// 线路参数 params.thinkingDefault=on 可单线豁免；始终思考的模型保持空（auto），
+// 由上游默认处理（对 glm-5 系下发 disabled 会 400）。
+func defaultThinkingOff(c Candidate) bool {
+	if lineThinkingParam(c) == "on" {
+		return false
+	}
+	return CapabilitiesOf(c.Model, c.LastError).Thinking == ThinkingToggleable
+}
+
+// withThinking 把画像的思考策略（以及治理台/线路级默认）翻译成候选上的显式指令。
 // 只有「可开关」的线路才下发 off；始终思考的线路下发 off 会被上游 400。
 func withThinking(lines []Candidate, profile RunProfile) []Candidate {
 	rule, ok := profileRules[profile]
 	if !ok || rule.thinking == "" || rule.thinking == "auto" {
+		// 画像不指定思考时：默认对可开关模型关思考（线路参数 thinkingDefault=on 可豁免）。
+		for i := range lines {
+			caps := CapabilitiesOf(lines[i].Model, lines[i].LastError)
+			switch {
+			case lineThinkingParam(lines[i]) == "on" && caps.Thinking == ThinkingToggleable:
+				lines[i].Thinking = "on"
+			case defaultThinkingOff(lines[i]):
+				lines[i].Thinking = "off"
+			}
+		}
 		return lines
 	}
 	for i := range lines {
