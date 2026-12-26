@@ -114,3 +114,12 @@
 - 理由：标签是给人看的，状态是给调度器看的，两者必须讲同一个故事。把标签变成由状态驱动的注解，「人工写一句就永远挂着」的问题从根上消失；而「出过内容」是唯一可靠的活体证据——比任何人工判断都准。
 - 代价：①治理台会改写人写的标签（只在尾部追加 / 摘掉一段【…】，其余一字不动，审计可追）；②探针通过的线路会被自动启用，若运营本意是长期停用它，得先把标签上的额度标记摘掉，否则下次成功又会被恢复；③额度类失败只标报错的那条线，同桶兄弟的标签不反映「被带着冷却」。
 - 影响面：internal/pool/quotapark.go（新增）、internal/pool/scheduler.go（MarkSuccess / MarkFailure）、internal/pool/probe.go（TestLine）、internal/pool/quotapark_test.go（新增）
+
+### D-009 资源包停线判定按平台（providerId）隔离，与用量扣减口径一致
+- 日期：2026-12-24
+- 状态：生效
+- 背景：接入第二个 TokenHub 账号（`tencent-tokenhub-2` / TokenHub-2 tab）后发现，`allocateUsed`/`packCovers` 扣减本就按 `providerId` 隔离，但 `modelPackStopped`/`nonTokenPackStopped`/`imagePackStopped` 只按 `model` 名跨平台聚合 `alive/seen`，导致本账号包耗尽时被他账号或他厂商同名模型的余量包「挡住停线」。
+- 决策：`modelPackStopped`、`nonTokenPackStopped`、`imagePackStopped` 增加 `providerID` 参数并过滤 `view.ProviderID == line.ProviderID`（PackView 的 `ModelStopped` 同步传本平台 ID）；本平台无显式包的线路保持「无包不拦」。
+- 理由：同一厂商多账号并存时，免费额度与停线边界属于「账号（平台 provider）× 模型」，跨平台合并会既漏停又误停。
+- 代价：跨平台同名模型的显式 token 包不再互相兜底（符合各账号独立免费包语义）。
+- 影响面：`internal/pool/scheduler.go`、`internal/pool/pool.go`、`internal/pool/pool_test.go`、`internal/pool/scheduler_credit_test.go`（新增 `TestPackStopScopedByProvider`）

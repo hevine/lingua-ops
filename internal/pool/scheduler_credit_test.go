@@ -56,3 +56,48 @@ func TestPackStopCoversCreditAndTokenModalities(t *testing.T) {
 		}
 	}
 }
+
+// 同一模型名挂在两个平台（如旧 TokenHub 与新账号 TokenHub-2，或 TokenHub 与智谱）
+// 时，资源包停线只认本平台的包，不能因另一账号同名模型包有余量而继续派发。
+func TestPackStopScopedByProvider(t *testing.T) {
+	now := time.Date(2026, 12, 24, 12, 0, 0, 0, time.Local)
+	exp := now.Add(365 * 24 * time.Hour)
+
+	packFor := func(provider, model, unit, modality string, remaining int64) PackView {
+		return PackView{
+			Pack: Pack{
+				ProviderID: provider, Model: model,
+				Unit: unit, Modality: modality, Enabled: true, ExpiresAt: exp,
+			},
+			RemainingTokens: remaining,
+		}
+	}
+	for _, tc := range []struct {
+		name     string
+		provider string
+		model    string
+		modality string
+		unit     string
+		ownLeft  int64
+		otherLeft int64
+		wantStop bool
+	}{
+		{"llm 本账号包尽·他账号同名包有余→停", "tencent-tokenhub-2", "glm-5.3", ModalityLLM, "token", 0, 900000, true},
+		{"llm 本账号包有余→不停", "tencent-tokenhub-2", "glm-5.3", ModalityLLM, "token", 500000, 0, false},
+		{"3d credit 本账号包尽·他账号有余→停", "tencent-tokenhub-2", "hy-3d-3.6", Modality3D, "credit", 0, 100, true},
+		{"video credit 本账号包尽·他账号有余→停", "tencent-tokenhub-2", "yt-video-humanactor", ModalityVideo, "credit", 0, 50, true},
+		{"本平台无包·他平台同名包尽→不误停", "zhipu", "glm-5.3", ModalityLLM, "token", 0, 0, false},
+	} {
+		packs := []PackView{
+			packFor(tc.provider, tc.model, tc.unit, tc.modality, tc.ownLeft),
+			packFor("tencent-tokenhub", tc.model, tc.unit, tc.modality, tc.otherLeft),
+		}
+		if tc.provider == "zhipu" {
+			packs = packs[1:] // zhipu 自己没有包，只有 tencent-tokenhub 的包耗尽
+		}
+		line := Line{ProviderID: tc.provider, Model: tc.model, Modality: tc.modality}
+		if got := packStopForModality(packs, line, line.Modality, now); got != tc.wantStop {
+			t.Fatalf("%s: got %v, want %v", tc.name, got, tc.wantStop)
+		}
+	}
+}

@@ -378,14 +378,14 @@ func providerUniversalStopped(packs []PackView, providerID string, now time.Time
 	return hasUniversal && !hasExplicit && !alive
 }
 
-func modelPackStopped(packs []PackView, model string, now time.Time) bool {
+func modelPackStopped(packs []PackView, model, providerID string, now time.Time) bool {
 	if model == "" || model == "*" {
 		return false
 	}
 	alive := false
 	seen := false
 	for _, view := range packs {
-		if view.Model != model || !isTokenUnit(view.Pack) {
+		if view.ProviderID != providerID || view.Model != model || !isTokenUnit(view.Pack) {
 			continue
 		}
 		seen = true
@@ -402,13 +402,16 @@ func modelPackStopped(packs []PackView, model string, now time.Time) bool {
 // 没登记任何包的模型不受额度约束（观测不到就不拦）。
 // credit（平台积分，如腾讯 tokenHub）与 image 一样是「次/张」口径的硬额度，
 // 因此一并纳入停线判定，避免积分耗尽后仍往下发、转按量计费。
-func imagePackStopped(packs []PackView, model string, now time.Time) bool {
+func imagePackStopped(packs []PackView, model, providerID string, now time.Time) bool {
 	if model == "" {
 		return false
 	}
 	alive := false
 	seen := false
 	for _, view := range packs {
+		if view.ProviderID != providerID {
+			continue
+		}
 		if view.Pack.Unit != "image" && view.Pack.Unit != "credit" {
 			continue
 		}
@@ -446,13 +449,16 @@ func modalityUnits(modality string) map[string]bool {
 }
 
 // nonTokenPackStopped: 指定模型的非 token 资源包（含 '*' 通用包）全部失效/耗尽。
-func nonTokenPackStopped(packs []PackView, model string, units map[string]bool, now time.Time) bool {
+func nonTokenPackStopped(packs []PackView, model, providerID string, units map[string]bool, now time.Time) bool {
 	if model == "" || len(units) == 0 {
 		return false
 	}
 	alive := false
 	seen := false
 	for _, view := range packs {
+		if view.ProviderID != providerID {
+			continue
+		}
 		if !units[view.Pack.Unit] {
 			continue
 		}
@@ -475,7 +481,7 @@ func nonTokenPackStopped(packs []PackView, model string, units map[string]bool, 
 // 避免落到按量计费。没有显式 token 包的线路行为完全不变——仍按下面各模态的
 // 单位判定，因此 credit（tokenHub 积分类）等既有语义不受影响。
 func packStopForModality(packs []PackView, line Line, modality string, now time.Time) bool {
-	if modelPackStopped(packs, line.Model, now) {
+	if modelPackStopped(packs, line.Model, line.ProviderID, now) {
 		return true
 	}
 	switch modality {
@@ -484,9 +490,9 @@ func packStopForModality(packs []PackView, line Line, modality string, now time.
 	case ModalityLLM, ModalityOmni, ModalityEmbedding:
 		return providerUniversalStopped(packs, line.ProviderID, now)
 	case ModalityImage:
-		return imagePackStopped(packs, line.Model, now)
+		return imagePackStopped(packs, line.Model, line.ProviderID, now)
 	}
-	return nonTokenPackStopped(packs, line.Model, modalityUnits(modality), now)
+	return nonTokenPackStopped(packs, line.Model, line.ProviderID, modalityUnits(modality), now)
 }
 
 // ---- dispatch ---------------------------------------------------------------

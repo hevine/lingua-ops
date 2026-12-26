@@ -157,23 +157,23 @@ func TestModelPackStoppedRule(t *testing.T) {
 		return PackView{Pack: Pack{ID: id, ProviderID: "zhipu", Model: model, Enabled: enabled, ExpiresAt: expires}, RemainingTokens: remaining, Expired: expired}
 	}
 
-	if modelPackStopped(nil, "glm-a", now) {
+	if modelPackStopped(nil, "glm-a", "zhipu", now) {
 		t.Fatal("没有显式包的模型不应停线")
 	}
 	dead := []PackView{view("1", "glm-a", true, true, 0), view("2", "glm-a", true, false, 0)}
-	if !modelPackStopped(dead, "glm-a", now) {
+	if !modelPackStopped(dead, "glm-a", "zhipu", now) {
 		t.Fatal("显式包全过期/耗尽应停线")
 	}
 	alive := []PackView{view("1", "glm-a", true, false, 100)}
-	if modelPackStopped(alive, "glm-a", now) {
+	if modelPackStopped(alive, "glm-a", "zhipu", now) {
 		t.Fatal("还有余量的显式包不应停线")
 	}
 	disabled := []PackView{view("1", "glm-a", false, false, 100)}
-	if !modelPackStopped(disabled, "glm-a", now) {
+	if !modelPackStopped(disabled, "glm-a", "zhipu", now) {
 		t.Fatal("唯一显式包被停用应停线（对齐 TS enabled 检查）")
 	}
 	universal := []PackView{view("1", "*", true, false, 100)}
-	if modelPackStopped(universal, "glm-a", now) {
+	if modelPackStopped(universal, "glm-a", "zhipu", now) {
 		t.Fatal("'*' 通用包不参与停线判定")
 	}
 }

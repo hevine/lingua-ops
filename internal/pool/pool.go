@@ -1131,7 +1131,7 @@ func (m *Module) packViewsLocked(now time.Time) []PackView {
 	// so it can only be computed once all views exist.
 	for i := range views {
 		if views[i].Model != "*" {
-			views[i].ModelStopped = modelPackStopped(views, views[i].Model, now)
+			views[i].ModelStopped = modelPackStopped(views, views[i].Model, views[i].ProviderID, now)
 		}
 	}
 	return views
